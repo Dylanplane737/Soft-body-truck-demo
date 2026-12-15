@@ -25,6 +25,7 @@ export class PlayerCar {
   createVisual() {
     const bodyVisual = new THREE.Group();
     bodyVisual.position.y = BODY_VISUAL_OFFSET; // Lower body over the wheels; chassis remains suspension reference.
+    bodyVisual.rotation.y = Math.PI; // Match the visible nose to Rapier's local +X forward axis.
     this.root.add(bodyVisual);
 
     const paint = new THREE.MeshStandardMaterial({ color: 0x267eb7, metalness: 0.48, roughness: 0.34 });
@@ -78,7 +79,7 @@ export class PlayerCar {
         hub.rotation.x = Math.PI / 2;
         pivot.add(hub);
         this.wheelVisuals.push({ pivot, tire });
-        if (x < 0) this.frontWheelPivots.push(pivot);
+        if (x > 0) this.frontWheelPivots.push(pivot);
       }
     }
   }
@@ -102,11 +103,13 @@ export class PlayerCar {
     );
 
     this.vehicle = this.physics.createVehicleController(this.chassis);
+    // Rapier's default forward axis is local +X: steering wheels must be at +X,
+    // and the driven rear axle at -X.
     this.wheelPositions = [
-      { x: -1.34, y: -0.40, z: -0.96 },
-      { x: -1.34, y: -0.40, z: 0.96 },
       { x: 1.34, y: -0.40, z: -0.96 },
-      { x: 1.34, y: -0.40, z: 0.96 }
+      { x: 1.34, y: -0.40, z: 0.96 },
+      { x: -1.34, y: -0.40, z: -0.96 },
+      { x: -1.34, y: -0.40, z: 0.96 }
     ];
     const suspensionDown = { x: 0, y: -1, z: 0 };
     const axle = { x: 0, y: 0, z: 1 }; // Match the wheel mesh axle and this car's -X forward direction.
