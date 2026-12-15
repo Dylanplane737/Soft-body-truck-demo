@@ -1538,7 +1538,7 @@ export class CityWorld {
           const a = points[i], b = points[i + 1];
           const dx = b.x - a.x, dz = b.z - a.z;
           const length = Math.hypot(dx, dz);
-          if (length < 1.2 || length > 350) continue;
+          if (length < 1.2 || (length > 350 && !coastlineLine)) continue;
           if (coastlineLine) {
             // OSM coastline direction keeps land on the left and sea on the right.
             // Extend the mapped sea side into the bay instead of drawing a narrow blue stripe.
@@ -2048,9 +2048,7 @@ export class CityWorld {
 
       try {
         if (roads.length) this.addRoads(roads);
-        await new Promise(resolve => requestAnimationFrame(() => resolve()));
         if (buildings.length) this.addBuildings(buildings);
-        await new Promise(resolve => requestAnimationFrame(() => resolve()));
         if (features.length) {
           this.addWorldSurfaces(features, null);
           this.addTrees(features, null);
