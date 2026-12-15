@@ -19,6 +19,10 @@ export class PlayerCar {
   }
 
   createVisual() {
+    const bodyVisual = new THREE.Group();
+    bodyVisual.position.y = -0.78; // Align the rendered body with the physics chassis.
+    this.root.add(bodyVisual);
+
     const paint = new THREE.MeshStandardMaterial({ color: 0x267eb7, metalness: 0.48, roughness: 0.34 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x172b3c, metalness: 0.25, roughness: 0.22 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x12171d, roughness: 0.84 });
@@ -26,34 +30,34 @@ export class PlayerCar {
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(4.15, 0.72, 1.88), paint);
     body.position.y = 0.78;
-    this.root.add(body);
+    bodyVisual.add(body);
 
     const hood = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.18, 1.78), paint);
     hood.position.set(-1.36, 1.13, 0);
-    this.root.add(hood);
+    bodyVisual.add(hood);
 
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.03, 0.77, 1.57), glass);
     cabin.position.set(0.27, 1.37, 0);
-    this.root.add(cabin);
+    bodyVisual.add(cabin);
 
     const roof = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.12, 1.54), paint);
     roof.position.set(0.35, 1.81, 0);
-    this.root.add(roof);
+    bodyVisual.add(roof);
 
     const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.19, 1.9), chrome);
     frontBumper.position.set(-2.1, 0.48, 0);
-    this.root.add(frontBumper);
+    bodyVisual.add(frontBumper);
     const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 1.9), dark);
     rearBumper.position.set(2.1, 0.48, 0);
-    this.root.add(rearBumper);
+    bodyVisual.add(rearBumper);
 
     for (const side of [-1, 1]) {
       const headlamp = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.17, 0.39), new THREE.MeshBasicMaterial({ color: 0xf6efcf }));
       headlamp.position.set(-2.11, 0.94, side * 0.60);
-      this.root.add(headlamp);
+      bodyVisual.add(headlamp);
       const tail = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.16, 0.34), new THREE.MeshBasicMaterial({ color: 0xd3372d }));
       tail.position.set(2.11, 0.92, side * 0.62);
-      this.root.add(tail);
+      bodyVisual.add(tail);
     }
 
     const tireGeometry = new THREE.CylinderGeometry(0.39, 0.39, 0.28, 22);
@@ -101,9 +105,9 @@ export class PlayerCar {
     const suspensionDown = { x: 0, y: -1, z: 0 };
     const axle = { x: 0, y: 0, z: -1 };
     for (let i = 0; i < this.wheelPositions.length; i++) {
-      this.vehicle.addWheel(this.wheelPositions[i], suspensionDown, axle, 0.36, 0.39);
-      this.vehicle.setWheelSuspensionStiffness(i, 34);
-      this.vehicle.setWheelMaxSuspensionTravel(i, 0.28);
+      this.vehicle.addWheel(this.wheelPositions[i], suspensionDown, axle, 0.28, 0.39);
+      this.vehicle.setWheelSuspensionStiffness(i, 48);
+      this.vehicle.setWheelMaxSuspensionTravel(i, 0.16);
       this.vehicle.setWheelFrictionSlip(i, 3.6);
       this.vehicle.setWheelSideFrictionStiffness(i, 4.8);
     }
@@ -132,7 +136,8 @@ export class PlayerCar {
       const steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
       const steerLimit = this.maxSteer * Math.max(0.44, 1 - speed / 48);
       const currentSteer = this.vehicle.wheelSteering(0) || 0;
-      const targetSteer = steerInput * steerLimit;
+      // Rapier's wheel-steering sign is opposite the game's left/right input convention.
+      const targetSteer = -steerInput * steerLimit;
       const steer = currentSteer + (targetSteer - currentSteer) * 0.24;
 
       this.vehicle.setWheelEngineForce(2, drive * this.engineForce);
