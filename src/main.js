@@ -25,7 +25,7 @@ scene.add(sunlight);
 
 const keys = Object.create(null);
 const input = { forward: false, reverse: false, left: false, right: false, brake: false };
-let rapier, physics, city, car, loading = false, lastSpawn = null;
+let rapier, physics, city, car, loading = false, worldReady = false, lastSpawn = null;
 let cameraMode = 0;
 let toastTimer = null;
 let previousTime = 0;
@@ -89,6 +89,7 @@ function loadCity(name) {
     car.reset(lastSpawn);
     $('place-name').textContent = result.name.split(',').slice(0, 3).join(',');
     $('city-query').value = result.name.split(',').slice(0, 3).join(',');
+    worldReady = true;
     setWorldStatus('WORLD READY', result.roads.toLocaleString() + ' road sections · ' + result.buildings.toLocaleString() + ' generated buildings. Drive anywhere in this loaded area.');
     hideLoading();
     toast('Welcome to ' + result.name.split(',')[0] + '.');
@@ -103,7 +104,7 @@ function animate(time) {
   requestAnimationFrame(animate);
   const dt = Math.min((time - previousTime) / 1000 || 0, 0.05);
   previousTime = time;
-  if (car) {
+  if (car && worldReady) {
     car.update(dt, input);
     const state = car.getState();
     const forward = new THREE.Vector3(-1, 0, 0).applyQuaternion(state.rotation).normalize();
@@ -142,8 +143,8 @@ async function start() {
     });
     $('retry-load').addEventListener('click', () => loadCity($('city-query').value.trim() || 'Hampton, Virginia'));
     $('reset-car').addEventListener('click', () => {
-      if (lastSpawn) car.reset(lastSpawn);
-      toast('Car reset to the nearest mapped road.');
+      if (lastSpawn && worldReady) car.reset(lastSpawn);
+      toast(worldReady ? 'Car reset to the nearest mapped road.' : 'Load a city first.');
     });
     $('camera-mode').addEventListener('click', () => {
       cameraMode = (cameraMode + 1) % 3;
@@ -182,7 +183,6 @@ async function start() {
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
     setCameraLabel();
-    requestAnimationFrame(animate);
     loadCity('Hampton, Virginia');
   } catch (error) {
     console.error(error);
@@ -191,4 +191,5 @@ async function start() {
   }
 }
 
+requestAnimationFrame(animate);
 start();
