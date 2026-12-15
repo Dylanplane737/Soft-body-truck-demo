@@ -84,15 +84,26 @@ function distanceToRoads(x, z, segments) {
   return best;
 }
 
-function buildingHeight(tags) {
-  const rawHeight = parseFloat(String(tags.height || '').replace(/[^0-9.]/g, ''));
-  if (Number.isFinite(rawHeight) && rawHeight >= 3 && rawHeight <= 180) return rawHeight;
+function buildingHeight(tags, featureId = 0) {
+  const heightText = String(tags.height || '').trim();
+  const rawHeight = parseFloat(heightText.replace(/[^0-9.]/g, ''));
+  const heightMeters = /(?:ft|feet|')/i.test(heightText) ? rawHeight * 0.3048 : rawHeight;
+  if (Number.isFinite(heightMeters) && heightMeters >= 3 && heightMeters <= 180) return heightMeters;
+
   const levels = parseFloat(tags['building:levels'] || '');
   if (Number.isFinite(levels) && levels > 0 && levels <= 45) return levels * 3.1;
-  const kind = String(tags.building || '');
-  if (kind === 'industrial' || kind === 'warehouse') return 9;
-  if (kind === 'apartments' || kind === 'commercial') return 15;
-  return 6 + (Number(tags.id || 0) % 5) * 1.5;
+
+  // Use mapped building type first, then a stable ID-based variation rather than
+  // giving every untagged building the same six-metre height.
+  const kind = String(tags.building || '').toLowerCase();
+  const seed = Math.abs(Number.parseInt(String(featureId), 10) || 0);
+  const variation = (seed % 7) * 0.55;
+  if (kind === 'industrial' || kind === 'warehouse') return 8.5 + variation;
+  if (['apartments', 'commercial', 'office', 'hotel', 'hospital'].includes(kind)) return 12 + variation * 1.5;
+  if (['school', 'university', 'civic', 'public', 'government'].includes(kind)) return 9 + variation;
+  if (['house', 'detached', 'residential', 'semidetached_house', 'terrace'].includes(kind)) return 5.5 + variation * 0.7;
+  if (kind === 'retail') return 6.5 + variation;
+  return 6 + variation;
 }
 
 export class CityWorld {
@@ -632,7 +643,7 @@ export class CityWorld {
         continue;
       }
 
-      const height = buildingHeight(tags);
+      const height = buildingHeight(tags, way.id);
       let geometry;
       try {
         geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 1 });
