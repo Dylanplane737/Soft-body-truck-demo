@@ -6,7 +6,7 @@ A browser-based, real-world driving simulator. Version **0.5** focuses on smooth
 
 **Play Dylan.Earth:** https://dylanplane737.github.io/Soft-body-truck-demo/
 
-The repository's GitHub Pages branch deployment completed successfully for the latest site update. The site is served over HTTPS, which allows the browser to load the JavaScript ES modules used by the game.
+The GitHub Pages site is served over HTTPS, which allows the browser to load the JavaScript ES modules used by the game. New commits are saved to the `main` branch; the live page may take a deployment cycle to reflect them.
 
 Do not open `index.html` from inside a downloaded ZIP. Browsers block ES-module imports on `file://` URLs. If the local ZIP page displays the launch warning, use the live HTTPS link above instead.
 
@@ -38,7 +38,7 @@ Search for a city or place in the top bar. Hampton, Virginia loads by default.
 - The car model, steering wheels, driven rear wheels, and spawn heading share Rapier's local +X forward direction.
 - Building queries now search a wider radius, include multipolygon relations and school/university land-use features, and retry other map providers if a provider returns no building features.
 - Mapped school campuses are rendered as labeled grounds; mapped building footprints receive generated facade windows and roof surfaces, using tagged wall and roof colours when available.
-- Terrain uses sampled SRTM90m elevation data from Open Topo Data. The terrain collider follows the generated landscape, with a flattened transition around roads. Flat ground remains the fallback if elevation data is unavailable.
+- Terrain uses a 9×9 SRTM90m elevation sample grid from Open Topo Data. The terrain collider follows the generated landscape, with a flattened transition around roads. This gives broad real-world elevation rather than detailed curb- or driveway-level terrain. Flat ground remains the fallback if elevation data is unavailable.
 
 **School coverage note:** use the school's actual name or street address in the location search to center the loaded area on it. The game can only draw footprints and campus boundaries that exist in OpenStreetMap; unmapped individual buildings still need to be added to the map data.
 
