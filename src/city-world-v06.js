@@ -314,6 +314,8 @@ export class CityWorld {
       const featureQuery = '[out:json][timeout:20];(' +
         'way(around:1100,' + lat + ',' + lon + ')["amenity"~"^(parking|place_of_worship)$"];' +
         'relation(around:1100,' + lat + ',' + lon + ')["amenity"~"^(parking|place_of_worship)$"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["parking"="surface"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["parking"="surface"];' +
         'way(around:1100,' + lat + ',' + lon + ')["leisure"~"^(park|garden)$"];' +
         'relation(around:1100,' + lat + ',' + lon + ')["leisure"~"^(park|garden)$"];' +
         'way(around:1100,' + lat + ',' + lon + ')["landuse"~"^(forest|grass|meadow|village_green|recreation_ground)$"];' +
@@ -521,7 +523,7 @@ export class CityWorld {
         // Keep the client timeout longer than the Overpass QL timeout above.
         // The previous 12-second browser abort could cancel a valid query before
         // the server's own 18-second limit was reached.
-        const requestTimeout = dataKind === 'roads' ? 30000 : dataKind === 'features' ? 14000 : 22000;
+        const requestTimeout = dataKind === 'roads' ? 30000 : dataKind === 'features' ? 10000 : 22000;
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -923,7 +925,9 @@ export class CityWorld {
         const spire = new THREE.Mesh(new THREE.ConeGeometry(2.15, 3.8, 4), roofMaterials[(seed + 1) % roofMaterials.length]);
         spire.position.set(towerX, wallHeight + 5.8, towerZ);
         this.group.add(tower, spire);
-        if (!tags.religion || tags.religion === 'christian') {
+        const ChristianBuilding = tags.religion === 'christian' ||
+          /^(church|chapel|cathedral)$/.test(String(tags.building || '').toLowerCase());
+        if (ChristianBuilding) {
           const vertical = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.7, 0.22), crossMaterial);
           vertical.position.set(towerX, wallHeight + 8.2, towerZ);
           const horizontal = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 0.22), crossMaterial);
@@ -1070,11 +1074,19 @@ export class CityWorld {
     const stone = new THREE.MeshStandardMaterial({ color: 0xd8d0bd, roughness: 0.85 });
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.3, 0.75), stone);
     post.position.set(point.x, y + 1.15, point.z);
-    const vertical = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.35, 0.18), stone);
-    vertical.position.set(point.x, y + 2.75, point.z);
-    const horizontal = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.18, 0.18), stone);
-    horizontal.position.set(point.x, y + 2.88, point.z);
-    this.group.add(post, vertical, horizontal);
+    this.group.add(post);
+    if (feature.tags?.religion === 'christian') {
+      const vertical = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.35, 0.18), stone);
+      vertical.position.set(point.x, y + 2.75, point.z);
+      const horizontal = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.18, 0.18), stone);
+      horizontal.position.set(point.x, y + 2.88, point.z);
+      this.group.add(vertical, horizontal);
+    } else {
+      const markerTop = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), stone);
+      markerTop.scale.y = 0.72;
+      markerTop.position.set(point.x, y + 2.55, point.z);
+      this.group.add(markerTop);
+    }
     this.churchCount++;
   }
 
