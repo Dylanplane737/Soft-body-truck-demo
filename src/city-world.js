@@ -139,6 +139,8 @@ export class CityWorld {
         'relation(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
         'way(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university)$"];' +
         'relation(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university)$"];' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
         ');out geom(' + bbox + ') 1100;';
       buildings = await this.fetchWays(buildingQuery, lat, lon, onStatus, 'buildings', 3);
     } catch (error) {
@@ -208,7 +210,7 @@ export class CityWorld {
     if (json.status !== 'OK' || !Array.isArray(json.results) || json.results.length !== gridSize * gridSize) {
       throw new Error('Elevation service returned incomplete terrain samples');
     }
-    const elevations = json.results.map(result => Number(result.elevation));
+    const elevations = json.results.map(result => result.elevation === null || result.elevation === undefined ? NaN : Number(result.elevation));
     if (elevations.some(value => !Number.isFinite(value))) throw new Error('Terrain data contains missing elevation samples');
 
     const terrain = {
@@ -335,7 +337,7 @@ export class CityWorld {
         );
         const relations = dataKind === 'buildings' ? json.elements.filter(element =>
           element && element.type === 'relation' && element.tags &&
-          (element.tags.building || /^(school|college|university)$/.test(element.tags.amenity || ''))
+          (element.tags.building || /^(school|college|university)$/.test(element.tags.amenity || '') || element.tags.landuse === 'education')
         ) : [];
         const features = ways.slice();
         for (const relation of relations) {
@@ -555,14 +557,54 @@ export class CityWorld {
       const minX = Math.min(...xs), maxX = Math.max(...xs);
       const minZ = Math.min(...zs), maxZ = Math.max(...zs);
       const width = maxX - minX, depth = maxZ - minZ;
-      if (width < 2 || depth < 2 || width > 240 || depth > 240) continue;
+      const tags = way.tags || {};
+      const isCampus = /^(school|college|university)$/.test(tags.amenity || '') || tags.landuse === 'education';
+      const maxDimension = isCampus ? 650 : 240;
+      if (width < 2 || depth < 2 || width > maxDimension || depth > maxDimension) continue;
 
       const shape = new THREE.Shape();
       shape.moveTo(points[0].x, -points[0].z);
       for (let i = 1; i < points.length; i++) shape.lineTo(points[i].x, -points[i].z);
       shape.closePath();
 
-      const height = buildingHeight(way.tags || {});
+      // School and university areas are campus grounds, not giant solid buildings.
+      // Show the mapped grounds and name, then let individual building footprints render separately.
+      if (isCampus && !tags.building) {
+        const campusGeometry = new THREE.ShapeGeometry(shape);
+        campusGeometry.rotateX(-Math.PI / 2);
+        this.group.add(new THREE.Mesh(campusGeometry,
+          new THREE.MeshStandardMaterial({ color: 0x587b4c, roughness: 1, side: THREE.DoubleSide })));
+
+        if (tags.name && typeof document !== 'undefined') {
+          const canvas = document.createElement('canvas');
+          canvas.width = 512;
+          canvas.height = 128;
+          const context = canvas.getContext('2d');
+          if (context) {
+            context.fillStyle = 'rgba(15, 28, 20, 0.82)';
+            context.beginPath();
+            context.roundRect(8, 8, 496, 112, 18);
+            context.fill();
+            context.font = 'bold 42px system-ui, sans-serif';
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            context.fillStyle = '#f3f8ee';
+            const label = String(tags.name).slice(0, 28);
+            context.fillText(label, 256, 64, 460);
+            const texture = new THREE.CanvasTexture(canvas);
+            const labelSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+              map: texture, transparent: true, depthWrite: false
+            }));
+            labelSprite.position.set((minX + maxX) / 2, 0.35, (minZ + maxZ) / 2);
+            labelSprite.scale.set(Math.min(44, Math.max(18, width * 0.55)), Math.min(11, Math.max(4, depth * 0.14)), 1);
+            this.group.add(labelSprite);
+          }
+        }
+        built++;
+        continue;
+      }
+
+      const height = buildingHeight(tags);
       let geometry;
       try {
         geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 1 });
