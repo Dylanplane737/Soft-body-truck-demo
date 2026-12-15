@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.6.1** fits pitched roofs to each mapped house footprint and replaces oversized building bounding-box collision with footprint-matched mesh collision.
+A browser-based, real-world driving simulator. Version **0.6.2** improves house recognition on rotated footprints, gives irregular roofs a safe footprint-matched fallback, and makes clearly tagged sheds and garages shorter.
 
 ## Open the game
 
@@ -31,6 +31,16 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** open the world map, click a destination, then choose **Teleport here**
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.6.2 scope: more reliable house roofs and outbuildings
+
+- Estimate building orientation and dimensions from the footprint itself, so rotated houses can still receive residential styling.
+- Detect likely small homes from compact, low-rise footprints only when the map tags do not identify a shop, office, industrial, or other non-residential use.
+- Simplify noisy building outlines before roof generation. Regular house footprints receive a fitted gable roof; irregular or explicitly flat outlines receive a safe roof cap that follows the mapped footprint instead of a distorted gable.
+- Keep a roof surface on supported house and outbuilding footprints even when a gable split cannot be made cleanly.
+- Give mapped two-storey houses a two-floor wall and window layout, with fewer and wider-spaced windows than commercial buildings.
+- Render clearly tagged sheds as low outbuildings with short walls, a small roof, and no office-style window rows. Tagged garages, carports, and huts also receive low outbuilding dimensions.
+- Leave unknown building types alone rather than deleting structures that might be useful map data.
 
 ## 0.6.1 scope: roof fit and accurate building collisions
 
