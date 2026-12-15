@@ -2,6 +2,22 @@
 
 A browser-based, real-world driving simulator. Version **0.3** focuses on one goal: reliably starting the 3D engine and loading a real mapped city.
 
+## Open the live game
+
+The easiest way to play is the hosted HTTPS site:
+
+`https://dylanplane737.github.io/Soft-body-truck-demo/`
+
+The first time, enable GitHub Pages once:
+
+1. Open the repository **Settings**.
+2. Open **Pages**.
+3. Under **Build and deployment → Source**, select **GitHub Actions**.
+4. Open the **Actions** tab and wait for **Deploy Dylan.Earth to GitHub Pages** to finish successfully.
+5. Visit the live game link above. Future pushes to `main` redeploy it automatically.
+
+Do not open `index.html` from inside a downloaded ZIP. The browser blocks ES-module imports on `file://` URLs. If you see the ZIP-launch message, use the live HTTPS site instead.
+
 ## Run it
 
 Serve the repository over HTTP; do not open `index.html` directly as a `file://` URL.
