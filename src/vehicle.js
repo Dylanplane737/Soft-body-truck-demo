@@ -142,8 +142,11 @@ export class PlayerCar {
       this.vehicle.setWheelSteering(0, steer);
       this.vehicle.setWheelSteering(1, steer);
 
+      // Rapier's raycast-wheel controller must update BEFORE the rigid-body world step.
+      // Exclude dynamic bodies so a wheel ray cannot hit this car's own chassis.
+      const filterFlags = this.RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC;
+      this.vehicle.updateVehicle(fixed, filterFlags);
       this.physics.step();
-      this.vehicle.updateVehicle(fixed);
       this.accumulator -= fixed;
     }
     this.syncVisuals();
