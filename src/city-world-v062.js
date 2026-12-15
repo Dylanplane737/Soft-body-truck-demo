@@ -214,7 +214,7 @@ function analyzeFootprint(input) {
     normalX = -oldAxisX; normalZ = -oldAxisZ;
     const oldMin = minAlong, oldMax = maxAlong;
     minAlong = minAcross; maxAlong = maxAcross;
-    minAcross = oldMin; maxAcross = oldMax;
+    minAcross = -oldMax; maxAcross = -oldMin;
     longSpan = maxAlong - minAlong;
     shortSpan = maxAcross - minAcross;
   }
