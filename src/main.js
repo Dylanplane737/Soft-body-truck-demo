@@ -101,7 +101,7 @@ function loadCity(query) {
     $('teleport-map').disabled = true;
     $('map-selection').textContent = 'Select a destination on the map';
     worldReady = true;
-    setWorldStatus('WORLD READY', result.roads.toLocaleString() + ' road sections · ' + result.buildings.toLocaleString() + ' generated buildings. Drive anywhere in this loaded area.');
+    setWorldStatus('WORLD READY', result.roads.toLocaleString() + ' road sections · ' + result.buildings.toLocaleString() + ' mapped buildings/campuses · ' + (result.terrain ? 'elevation terrain loaded.' : 'flat terrain fallback.'));
     hideLoading();
     toast('Welcome to ' + result.name.split(',')[0] + '.');
   }).catch(error => {
