@@ -48,7 +48,7 @@ export class CityWorld {
   }
 
   async load(query, onStatus = () => {}) {
-    const place = await this.findPlace(query);
+    const place = query && typeof query === 'object' ? query : await this.findPlace(query);
     const lat = Number(place.lat);
     const lon = Number(place.lon);
     const displayName = place.display_name.split(',').slice(0, 3).join(',');
