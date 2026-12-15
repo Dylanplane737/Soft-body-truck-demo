@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111a23">
+  <title>Dylan Drive</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+      "@dimforge/rapier3d-compat": "https://esm.sh/@dimforge/rapier3d-compat@0.14.0"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="game" aria-label="Dylan Drive 3D driving game"></canvas>
+
+  <header class="topbar panel">
+    <a class="brand" href="./" aria-label="Dylan Drive home">
+      <span class="brand-mark">DD</span>
+      <span><strong>DYLAN DRIVE</strong><small>REAL-WORLD DRIVING</small></span>
+    </a>
+    <form id="city-search" class="search">
+      <label class="sr-only" for="city-query">Search for a city</label>
+      <input id="city-query" type="search" value="Hampton, Virginia" placeholder="Search a city or place…" autocomplete="off">
+      <button class="primary" id="load-city" type="submit">Load city</button>
+    </form>
+    <div class="place" id="place-name">Hampton, Virginia</div>
+  </header>
+
+  <aside class="world-card panel">
+    <div class="eyebrow">WORLD STATUS</div>
+    <strong id="world-title">Starting engine</strong>
+    <p id="world-detail">Initializing 3D rendering and vehicle physics…</p>
+  </aside>
+
+  <div class="hud panel">
+    <div class="speed-row"><strong id="speed">0</strong><span>MPH</span></div>
+    <div class="gear-row"><span id="gear">P</span><span id="drive-mode">PARK</span></div>
+  </div>
+
+  <nav class="game-tools panel" aria-label="Game controls">
+    <button id="camera-mode" title="Change camera (C)">CAMERA <b>CHASE</b></button>
+    <button id="reset-car" title="Reset car (R)">↺ RESET</button>
+    <button id="fullscreen" title="Fullscreen">⛶ FULLSCREEN</button>
+  </nav>
+
+  <div class="controls panel">
+    <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> DRIVE</div>
+    <div><kbd>SPACE</kbd> BRAKE <kbd>R</kbd> RESET <kbd>C</kbd> CAMERA</div>
+  </div>
+
+  <div class="loading" id="loading">
+    <div class="loading-card panel">
+      <div class="spinner"></div>
+      <strong id="loading-title">Building your world</strong>
+      <p id="loading-message">Searching OpenStreetMap and preparing the driving scene…</p>
+      <div class="progress"><i></i></div>
+      <button id="retry-load" class="primary hidden">Try again</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="attribution">Map data © OpenStreetMap contributors</div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
