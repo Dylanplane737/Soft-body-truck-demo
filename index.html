@@ -6,13 +6,12 @@
   <meta name="theme-color" content="#111a23">
   <title>Dylan.Earth</title>
   <link rel="stylesheet" href="./styles.css">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
   <script type="importmap">
   {
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-      "@dimforge/rapier3d-compat": "https://esm.sh/@dimforge/rapier3d-compat@0.14.0",
-      "leaflet": "https://esm.sh/leaflet@1.9.4"
+      "@dimforge/rapier3d-compat": "https://esm.sh/@dimforge/rapier3d-compat@0.14.0"
     }
   }
   </script>
@@ -75,6 +74,7 @@
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="attribution">Map data © OpenStreetMap contributors</div>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="this.onerror=null;this.src=\'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js\'"></script>
   <script>
     (async () => {
       const title = document.getElementById("loading-title");
