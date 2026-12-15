@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.5.2** strengthens coordinate validation throughout place lookup and world construction, reports the city-load stage when a failure occurs, and refreshes cached browser modules.
+A browser-based, real-world driving simulator. Version **0.5.3** uses fresh entry and world-loader module paths and exposes the exact error stack and city-load stage when generation fails.
 
 ## Open the game
 
@@ -31,6 +31,13 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** open the world map, click a destination, then choose **Teleport here**
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.5.3 scope: unique modules and actionable crash reports
+
+- Load the entry point and city-world implementation from new, version-specific filenames to avoid reusing cached 0.5.2 modules.
+- Capture the city loader's exact stage, error name, message, and JavaScript stack.
+- Show those diagnostics in an expandable technical-details section on the error screen.
+- Guard the final map-view code path with the same validated city-center helper used elsewhere.
 
 ## 0.5.2 scope: coordinate safety and load diagnostics
 
