@@ -1136,13 +1136,18 @@ export class CityWorld {
       const minZ = Math.min(...boundary.map(p => p.z)), maxZ = Math.max(...boundary.map(p => p.z));
       const spacing = isWood ? 16 : 24;
       const seed = Math.abs(Number.parseInt(String(feature.id), 10) || 0);
-      let made = 0;
-      for (let x = minX + 5; x < maxX && made < 100; x += spacing) {
-        for (let z = minZ + 5; z < maxZ && made < 100; z += spacing) {
+      let made = 0, attempts = 0;
+      for (let x = minX + 5; x < maxX && made < 100 && attempts < 600; x += spacing) {
+        for (let z = minZ + 5; z < maxZ && made < 100 && attempts < 600; z += spacing) {
+          attempts++;
           const jx = ((Math.sin((seed + x * 13.7 + z) * 0.17) + 1) / 2) * 5;
           const jz = ((Math.cos((seed + z * 9.1 + x) * 0.13) + 1) / 2) * 5;
           const px = x + jx, pz = z + jz;
-          if (pointInPolygon(px, pz, boundary)) add(px, pz, seed + made, 'woodland');
+          if (pointInPolygon(px, pz, boundary)) {
+            const before = trees.length;
+            add(px, pz, seed + made, 'woodland');
+            if (trees.length > before) made++;
+          }
           if (trees.length >= 360) break;
         }
         if (trees.length >= 360) break;
