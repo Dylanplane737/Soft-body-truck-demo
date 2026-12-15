@@ -70,3 +70,16 @@ kbd { display: inline-grid; place-items: center; min-width: 19px; padding: 2px 4
   .speed-row strong { font-size: 35px; }
   .attribution { top: 87px; right: 7px; }
 }
+
+.map-overlay { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 18px; background: rgba(3,8,13,.78); }
+.map-overlay.hidden { display: none; }
+.map-card { width: min(900px, 96vw); height: min(680px, 88vh); display: flex; flex-direction: column; overflow: hidden; padding: 12px; }
+.map-header, .map-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 2px 11px; }
+.map-header strong { font-size: 13px; letter-spacing: .12em; }
+.map-header p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+.map-header button { align-self: flex-start; }
+#location-map { flex: 1; min-height: 240px; border-radius: 9px; overflow: hidden; background: #d9e1e5; }
+.map-footer { padding: 11px 2px 2px; color: var(--muted); font-size: 11px; }
+.map-footer .primary:disabled { opacity: .45; cursor: not-allowed; }
+.leaflet-container { font: inherit; }
+@media (max-width: 600px) { .map-overlay { padding: 7px; } .map-card { width: 100%; height: 90vh; } .map-footer { align-items: flex-end; } }
