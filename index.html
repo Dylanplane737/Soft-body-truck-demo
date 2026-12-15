@@ -22,7 +22,7 @@
   <header class="topbar panel">
     <a class="brand" href="./" aria-label="Dylan.Earth home">
       <span class="brand-mark">DD</span>
-      <span><strong>DYLAN.EARTH</strong><small>REAL-WORLD DRIVING · 0.5.2</small></span>
+      <span><strong>DYLAN.EARTH</strong><small>REAL-WORLD DRIVING · 0.5.3</small></span>
     </a>
     <form id="city-search" class="search">
       <label class="sr-only" for="city-query">Search for a city</label>
@@ -60,6 +60,10 @@
       <div class="spinner"></div>
       <strong id="loading-title">Building your world</strong>
       <p id="loading-message">Searching OpenStreetMap and preparing the driving scene…</p>
+      <details id="load-debug" class="load-debug hidden">
+        <summary>Technical error details</summary>
+        <pre id="load-debug-text"></pre>
+      </details>
       <div class="progress"><i></i></div>
       <button id="retry-load" class="primary hidden">Try again</button>
     </div>
@@ -100,7 +104,7 @@
       }
 
       try {
-        await import("./src/main.js?v=0.5.2");
+        await import("./src/main-v053.js");
       } catch (error) {
         console.error("Dylan.Earth failed to start:", error);
         title.textContent = "Dylan.Earth could not start";
