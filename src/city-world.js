@@ -49,14 +49,34 @@ export class CityWorld {
 
   async load(query, onStatus = () => {}) {
     const place = await this.findPlace(query);
-    onStatus('Downloading real streets', 'Loading a compact OpenStreetMap extract around ' + place.display_name.split(',').slice(0, 3).join(',') + '…');
-    const elements = await this.fetchMap(Number(place.lat), Number(place.lon), onStatus);
-    const roads = elements.filter(e => e.type === 'way' && e.tags && e.tags.highway && Array.isArray(e.geometry));
-    const buildings = elements.filter(e => e.type === 'way' && e.tags && e.tags.building && Array.isArray(e.geometry)).slice(0, 260);
-    if (!roads.length) throw new Error('No mapped roads were returned for this area. Try a nearby city centre.');
+    const lat = Number(place.lat);
+    const lon = Number(place.lon);
+    const displayName = place.display_name.split(',').slice(0, 3).join(',');
 
+    // Roads are the essential data. Request them first and keep the query small.
+    onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
+    const roads = await this.fetchWays(
+      '[out:json][timeout:18];way(around:820,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 1400;',
+      lat, lon, onStatus, 'roads'
+    );
+    if (!roads.length) throw new Error('The map service returned no roads for this area. Try searching for a nearby city centre.');
+
+    // Building footprints are optional: a busy building query must never block driving.
+    let buildings = [];
+    try {
+      onStatus('Building the city', 'Roads are ready. Loading nearby building footprints…');
+      buildings = await this.fetchWays(
+        '[out:json][timeout:12];way(around:440,' + lat + ',' + lon + ')["building"];out geom 180;',
+        lat, lon, onStatus, 'buildings'
+      );
+    } catch (error) {
+      console.warn('Building footprints unavailable; continuing with roads:', error);
+      onStatus('Finishing the city', 'Roads loaded. Some building footprints could not be reached, so the game is continuing without them.');
+    }
+
+    // Only replace the previous world after the required road data is ready.
     this.clear();
-    this.origin = { lat: Number(place.lat), lon: Number(place.lon) };
+    this.origin = { lat, lon };
     this.label = place.display_name;
     this.roadSegments = [];
     this.roadCount = roads.length;
@@ -64,7 +84,7 @@ export class CityWorld {
 
     this.addGround();
     this.addRoads(roads);
-    this.addBuildings(buildings);
+    if (buildings.length) this.addBuildings(buildings);
     return {
       name: place.display_name,
       roads: this.roadCount,
@@ -107,38 +127,82 @@ export class CityWorld {
     return data[0];
   }
 
-  async fetchMap(lat, lon, onStatus = () => {}) {
-    // Smaller request = less server work, quicker transfer, and fewer physics colliders.
-    const query = '[out:json][timeout:20];(way(around:1050,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];way(around:620,' + lat + ',' + lon + ')["building"];);out geom qt;';
-    const endpoints = [
-      'https://overpass.private.coffee/api/interpreter',
-      'https://lz4.overpass-api.de/api/interpreter',
-      'https://overpass-api.de/api/interpreter'
-    ];
+  getOverpassEndpoints(lat, lon) {
+    const endpoints = [];
+    const inVirginia = lat >= 36.4 && lat <= 39.5 && lon >= -83.8 && lon <= -75.0;
+
+    // Prefer regional servers: less data lag and less distance to the data source.
+    if (inVirginia) endpoints.push('https://overpass.maprva.org/api/interpreter');
+    if (lon < -30 && lat >= 15) endpoints.push('https://ovp.dresel.systems/api-na/interpreter');
+    else if (lon < -30 && lat < 15 && lat >= -5) endpoints.push('https://ovp.dresel.systems/api-ca/interpreter');
+    else if (lon < -30 && lat < -5) endpoints.push('https://ovp.dresel.systems/api-sa/interpreter');
+    else if (lon >= -30 && lon <= 60 && lat >= 34) endpoints.push('https://ovp.dresel.systems/api/interpreter');
+    else if (lon >= -25 && lon <= 60 && lat < 34 && lat > -40) endpoints.push('https://ovp.dresel.systems/api-af/interpreter');
+    else if (lon > 60 && lon < 180) endpoints.push('https://ovp.dresel.systems/api-as/interpreter');
+    else if (lon >= 110 && lat < -10) endpoints.push('https://ovp.dresel.systems/api-oc/interpreter');
+
+    // These two public services advertise global coverage and allow public projects.
+    endpoints.push(
+      'https://maps.vk.com/osm/tools/overpass/api/',
+      'https://overpass.private.coffee/api/interpreter'
+    );
+    return [...new Set(endpoints)];
+  }
+
+  async fetchWays(query, lat, lon, onStatus = () => {}, dataKind = 'map data') {
+    const endpoints = this.getOverpassEndpoints(lat, lon);
     const failures = [];
+
     for (let index = 0; index < endpoints.length; index++) {
       const endpoint = endpoints[index];
-      onStatus('Loading map data (' + (index + 1) + '/3)', 'Trying a public OpenStreetMap data server…');
+      const host = new URL(endpoint).host;
+      onStatus('Loading ' + dataKind + ' (' + (index + 1) + '/' + endpoints.length + ')',
+        'Connecting to ' + host + '…');
+
       try {
         const response = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'Accept': 'application/json' },
-          body: new URLSearchParams({ data: query }),
-          signal: AbortSignal.timeout(20000)
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'Accept': 'application/json'
+          },
+          body: 'data=' + encodeURIComponent(query),
+          credentials: 'omit',
+          signal: AbortSignal.timeout(16000)
         });
-        if (!response.ok) throw new Error('Server returned HTTP ' + response.status);
-        const json = await response.json();
-        if (!Array.isArray(json.elements)) throw new Error('Map server returned an invalid response');
-        if (!json.elements.some(element => element.type === 'way' && element.tags && element.tags.highway)) {
-          throw new Error('No road geometry in this response');
+
+        const body = await response.text();
+        if (!response.ok) {
+          throw new Error('HTTP ' + response.status + (response.status === 429 ? ' (rate limited)' : ''));
         }
-        return json.elements;
+
+        // Some overloaded Overpass hosts return an HTML/XML error document with HTTP 200.
+        // Detect it explicitly instead of exposing a confusing JSON parser error.
+        const trimmed = body.trim();
+        if (!trimmed || trimmed[0] === '<' || trimmed[0] !== '{') {
+          throw new Error('server returned HTML/XML instead of JSON');
+        }
+
+        let json;
+        try {
+          json = JSON.parse(trimmed);
+        } catch (error) {
+          throw new Error('server returned malformed JSON');
+        }
+        if (!Array.isArray(json.elements)) throw new Error('server response had no map elements array');
+        return json.elements.filter(element =>
+          element && element.type === 'way' && element.tags && Array.isArray(element.geometry)
+        );
       } catch (error) {
-        failures.push(error && error.message ? error.message : String(error));
-        console.warn('Overpass endpoint failed:', endpoint, error);
+        const reason = error && error.message ? error.message : String(error);
+        failures.push(host + ': ' + reason);
+        console.warn('OpenStreetMap data endpoint failed:', endpoint, error);
+        // Do not retry a server after a rate-limit response; move to a different provider.
       }
     }
-    throw new Error('Could not download the city map. All map servers failed: ' + failures.join(' · '));
+
+    throw new Error('Could not download ' + dataKind + '. Tried ' + endpoints.length +
+      ' OpenStreetMap data servers: ' + failures.join(' · '));
   }
 
   clear() {
