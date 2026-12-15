@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.4** focuses on correcting vehicle stance and steering and adding an interactive map for choosing teleport destinations.
+A browser-based, real-world driving simulator. Version **0.5** focuses on smoother road collisions, wider building coverage, facade details, and elevation-based terrain.
 
 ## Open the game
 
@@ -32,6 +32,16 @@ Then open [http://localhost:8000](http://localhost:8000).
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
+## 0.5 scope: smoother roads and a richer world
+
+- Road collision boxes now match the visible road height and overlap slightly at segment joins to reduce jolts.
+- The car model, steering wheels, driven rear wheels, and spawn heading share Rapier's local +X forward direction.
+- Building queries now search a wider radius, include multipolygon relations and school/university land-use features, and retry other map providers if a provider returns no building features.
+- Mapped school campuses are rendered as labeled grounds; mapped building footprints receive generated facade windows and roof surfaces, using tagged wall and roof colours when available.
+- Terrain uses sampled SRTM90m elevation data from Open Topo Data. The terrain collider follows the generated landscape, with a flattened transition around roads. Flat ground remains the fallback if elevation data is unavailable.
+
+**School coverage note:** use the school's actual name or street address in the location search to center the loaded area on it. The game can only draw footprints and campus boundaries that exist in OpenStreetMap; unmapped individual buildings still need to be added to the map data.
+
 ## 0.4 scope: vehicle setup and world map
 
 - Set the vehicle spawn height to match the four wheel contact points instead of starting above the usable suspension range.
@@ -61,7 +71,8 @@ This is a loading/reliability update, not a feature expansion. AI traffic, pedes
 - [Rapier](https://rapier.rs/) JavaScript/WebAssembly physics and its raycast-wheel vehicle controller.
 - [OpenStreetMap](https://www.openstreetmap.org/) data for real streets and building footprints.
 - [Photon](https://photon.komoot.io/) for place search, with [Nominatim](https://nominatim.org/) as a fallback.
-- [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) for nearby map geometry.
+- [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) for nearby map geometry, including building relations.
+- [Open Topo Data](https://www.opentopodata.org/) for SRTM90m elevation samples used by the terrain mesh.
 
 ## Map data and service limitations
 
