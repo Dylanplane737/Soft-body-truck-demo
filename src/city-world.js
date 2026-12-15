@@ -110,6 +110,7 @@ export class CityWorld {
     this.buildingCount = 0;
     this.placeCache = new Map();
     this.terrainCache = new Map();
+    this.lastTerrainRequestAt = 0;
   }
 
   async load(query, onStatus = () => {}) {
@@ -185,8 +186,6 @@ export class CityWorld {
     // A 9x9 SRTM sample grid keeps this to one request per world load.
     const gridSize = 9;
     const radius = 950;
-    const latStep = radius / 4 / 111320;
-    const lonStep = radius / 4 / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
     const locations = [];
     for (let row = 0; row < gridSize; row++) {
       for (let column = 0; column < gridSize; column++) {
@@ -197,6 +196,10 @@ export class CityWorld {
         locations.push(sampleLat.toFixed(6) + ',' + sampleLon.toFixed(6));
       }
     }
+
+    const waitMs = Math.max(0, 1100 - (Date.now() - this.lastTerrainRequestAt));
+    if (waitMs) await new Promise(resolve => setTimeout(resolve, waitMs));
+    this.lastTerrainRequestAt = Date.now();
 
     const response = await fetch('https://api.opentopodata.org/v1/srtm90m', {
       method: 'POST',
@@ -614,9 +617,30 @@ export class CityWorld {
         continue;
       }
       const paletteIndex = Math.abs(Number(way.id) || built) % materials.length;
-      const mesh = new THREE.Mesh(geometry, materials[paletteIndex]);
+      const rawWallColor = tags['building:colour'] || tags['building:color'] || tags.colour;
+      const rawRoofColor = tags['roof:colour'] || tags['roof:color'];
+      let wallMaterial = materials[paletteIndex];
+      let roofMaterial = null;
+      if (rawWallColor) {
+        try { wallMaterial = new THREE.MeshStandardMaterial({ color: rawWallColor, roughness: 0.88 }); }
+        catch (error) { console.warn('Ignoring unsupported building colour:', rawWallColor); }
+      }
+      if (rawRoofColor) {
+        try { roofMaterial = new THREE.MeshStandardMaterial({ color: rawRoofColor, roughness: 0.92, side: THREE.DoubleSide }); }
+        catch (error) { console.warn('Ignoring unsupported roof colour:', rawRoofColor); }
+      } else {
+        roofMaterial = new THREE.MeshStandardMaterial({ color: BUILDING_COLORS[paletteIndex] * 0.82, roughness: 0.96, side: THREE.DoubleSide });
+      }
+      const mesh = new THREE.Mesh(geometry, wallMaterial);
       mesh.position.y = 0;
       this.group.add(mesh);
+
+      // OSM roof tags are useful even when only a flat roof shape is mapped.
+      const roofGeometry = new THREE.ShapeGeometry(shape);
+      roofGeometry.rotateX(-Math.PI / 2);
+      const roofMesh = new THREE.Mesh(roofGeometry, roofMaterial);
+      roofMesh.position.y = height + 0.025;
+      this.group.add(roofMesh);
 
       // Generate a restrained window pattern on each exterior wall.
       let area = 0;
