@@ -37,8 +37,10 @@ Search for a city or place in the top bar. Hampton, Virginia loads by default.
 - Load Three.js and Rapier physics through the browser import map.
 - Show a clear explanation when someone opens the ZIP over `file://`.
 - Use Photon for browser-friendly place lookup, with Nominatim as a fallback.
-- Try multiple public Overpass servers when downloading real road and building data.
-- Use a smaller map extract and cap geometry/collider counts to avoid oversized first loads.
+- Load the required road network first; building footprints are an optional second request, so missing building data no longer blocks the game.
+- Prefer regional OpenStreetMap data servers, including MapRVA in Virginia and regional Overpass instances elsewhere, with VK Maps and Private.coffee as global fallbacks.
+- Detect HTML/XML error pages and report the failing provider clearly instead of showing a JSON parser error.
+- Use short request timeouts, smaller extracts and capped geometry/collider counts to avoid oversized first loads.
 - Correct the Rapier vehicle-controller update sequence and exclude dynamic bodies from wheel raycasts.
 - Keep the previous loaded city available if a replacement city search fails.
 
