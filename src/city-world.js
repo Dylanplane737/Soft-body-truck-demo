@@ -57,7 +57,7 @@ export class CityWorld {
     onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
     const roads = await this.fetchWays(
       '[out:json][timeout:18];way(around:820,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 1400;',
-      lat, lon, onStatus, 'roads'
+      lat, lon, onStatus, 'roads', 4, true
     );
     if (!roads.length) throw new Error('The map service returned no roads for this area. Try searching for a nearby city centre.');
 
@@ -131,8 +131,7 @@ export class CityWorld {
     const endpoints = [];
     const inVirginia = lat >= 36.4 && lat <= 39.5 && lon >= -83.8 && lon <= -75.0;
 
-    // Prefer regional servers: less data lag and less distance to the data source.
-    if (inVirginia) endpoints.push('https://overpass.maprva.org/api/interpreter');
+    // Prefer a regional database. The North American service explicitly supports browser CORS.
     if (lon >= 110 && lat < -10) endpoints.push('https://ovp.dresel.systems/api-oc/interpreter');
     else if (lon < -30 && lat >= 15) endpoints.push('https://ovp.dresel.systems/api-na/interpreter');
     else if (lon < -30 && lat < 15 && lat >= -5) endpoints.push('https://ovp.dresel.systems/api-ca/interpreter');
@@ -141,7 +140,10 @@ export class CityWorld {
     else if (lon >= -25 && lon <= 60 && lat < 34 && lat > -40) endpoints.push('https://ovp.dresel.systems/api-af/interpreter');
     else if (lon > 60 && lon < 180) endpoints.push('https://ovp.dresel.systems/api-as/interpreter');
 
-    // These two public services advertise global coverage and allow public projects.
+    // A dedicated Virginia instance is useful if the regional service is missing this extract.
+    if (inVirginia) endpoints.push('https://overpass.maprva.org/api/interpreter');
+
+    // These public services advertise global data coverage.
     endpoints.push(
       'https://maps.vk.com/osm/tools/overpass/api/',
       'https://overpass.private.coffee/api/interpreter'
@@ -149,7 +151,7 @@ export class CityWorld {
     return [...new Set(endpoints)];
   }
 
-  async fetchWays(query, lat, lon, onStatus = () => {}, dataKind = 'map data', maxAttempts = 4) {
+  async fetchWays(query, lat, lon, onStatus = () => {}, dataKind = 'map data', maxAttempts = 4, requireResults = false) {
     let endpoints = this.getOverpassEndpoints(lat, lon);
     // Reuse a responsive provider for the optional buildings request.
     if (this.lastWorkingEndpoint) {
@@ -195,10 +197,14 @@ export class CityWorld {
           throw new Error('server returned malformed JSON');
         }
         if (!Array.isArray(json.elements)) throw new Error('server response had no map elements array');
-        this.lastWorkingEndpoint = endpoint;
-        return json.elements.filter(element =>
+        const ways = json.elements.filter(element =>
           element && element.type === 'way' && element.tags && Array.isArray(element.geometry)
         );
+        if (requireResults && ways.length === 0) {
+          throw new Error('server returned no road features for this region; trying another provider');
+        }
+        this.lastWorkingEndpoint = endpoint;
+        return ways;
       } catch (error) {
         const reason = error && error.message ? error.message : String(error);
         failures.push(host + ': ' + reason);
