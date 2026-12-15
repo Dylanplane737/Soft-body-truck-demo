@@ -21,7 +21,11 @@ function distanceToSegmentOrigin(a, b) {
   return { x: a.x + dx * t, z: a.z + dz * t, dx, dz, distance: Math.hypot(a.x + dx * t, a.z + dz * t) };
 }
 function isValidGeoPoint(point) {
-  return Boolean(point && Number.isFinite(Number(point.lat)) && Number.isFinite(Number(point.lon)));
+  return Boolean(point && point.lat !== null && point.lat !== undefined &&
+    point.lon !== null && point.lon !== undefined &&
+    Number.isFinite(Number(point.lat)) && Number.isFinite(Number(point.lon)) &&
+    Number(point.lat) >= -90 && Number(point.lat) <= 90 &&
+    Number(point.lon) >= -180 && Number(point.lon) <= 180);
 }
 
 function cleanGeoPoints(points) {
