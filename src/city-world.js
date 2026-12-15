@@ -142,6 +142,7 @@ export class CityWorld {
         'relation(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university)$"];' +
         'way(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
         'relation(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
+        'node(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university)$"];' +
         ');out geom(' + bbox + ') 1500;';
       buildings = await this.fetchWays(buildingQuery, lat, lon, onStatus, 'buildings', 3, true);
     } catch (error) {
@@ -185,7 +186,7 @@ export class CityWorld {
     // Open Topo Data's public endpoint accepts up to 100 locations per request.
     // A 9x9 SRTM sample grid keeps this to one request per world load.
     const gridSize = 9;
-    const radius = 950;
+    const radius = 1100;
     const locations = [];
     for (let row = 0; row < gridSize; row++) {
       for (let column = 0; column < gridSize; column++) {
@@ -342,7 +343,28 @@ export class CityWorld {
           element && element.type === 'relation' && element.tags &&
           (element.tags.building || /^(school|college|university)$/.test(element.tags.amenity || '') || element.tags.landuse === 'education')
         ) : [];
+        const schoolNodes = dataKind === 'buildings' ? json.elements.filter(element =>
+          element && element.type === 'node' && element.tags &&
+          /^(school|college|university)$/.test(element.tags.amenity || '') &&
+          Number.isFinite(element.lat) && Number.isFinite(element.lon)
+        ) : [];
         const features = ways.slice();
+        for (const node of schoolNodes) {
+          // Some schools are mapped only as a named point rather than a building outline.
+          // Give the point a small ground marker so it is still represented in the world.
+          const halfLat = 13 / 111320;
+          const halfLon = 13 / (111320 * Math.max(0.2, Math.cos(node.lat * Math.PI / 180)));
+          features.push({
+            type: 'way', id: String(node.id) + '-school-point', tags: node.tags, sourceNode: node.id,
+            geometry: [
+              { lat: node.lat - halfLat, lon: node.lon - halfLon },
+              { lat: node.lat - halfLat, lon: node.lon + halfLon },
+              { lat: node.lat + halfLat, lon: node.lon + halfLon },
+              { lat: node.lat + halfLat, lon: node.lon - halfLon },
+              { lat: node.lat - halfLat, lon: node.lon - halfLon }
+            ]
+          });
+        }
         for (const relation of relations) {
           const rings = stitchOuterRings(relation);
           rings.forEach((geometry, ringIndex) => {
@@ -631,19 +653,19 @@ export class CityWorld {
       if (rawRoofColor) {
         try { roofMaterial = new THREE.MeshStandardMaterial({ color: rawRoofColor, roughness: 0.92, side: THREE.DoubleSide }); }
         catch (error) { console.warn('Ignoring unsupported roof colour:', rawRoofColor); }
-      } else {
-        roofMaterial = new THREE.MeshStandardMaterial({ color: new THREE.Color(BUILDING_COLORS[paletteIndex]).multiplyScalar(0.82), roughness: 0.96, side: THREE.DoubleSide });
       }
       const mesh = new THREE.Mesh(geometry, wallMaterial);
       mesh.position.y = 0;
       this.group.add(mesh);
 
-      // OSM roof tags are useful even when only a flat roof shape is mapped.
-      const roofGeometry = new THREE.ShapeGeometry(shape);
-      roofGeometry.rotateX(-Math.PI / 2);
-      const roofMesh = new THREE.Mesh(roofGeometry, roofMaterial);
-      roofMesh.position.y = height + 0.025;
-      this.group.add(roofMesh);
+      // Only add an extra roof surface when OpenStreetMap provides a distinct roof colour.
+      if (roofMaterial) {
+        const roofGeometry = new THREE.ShapeGeometry(shape);
+        roofGeometry.rotateX(-Math.PI / 2);
+        const roofMesh = new THREE.Mesh(roofGeometry, roofMaterial);
+        roofMesh.position.y = height + 0.025;
+        this.group.add(roofMesh);
+      }
 
       // Generate a restrained window pattern on each exterior wall.
       let area = 0;
