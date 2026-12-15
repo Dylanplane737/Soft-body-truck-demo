@@ -1539,6 +1539,23 @@ export class CityWorld {
           const dx = b.x - a.x, dz = b.z - a.z;
           const length = Math.hypot(dx, dz);
           if (length < 1.2 || length > 350) continue;
+          if (coastlineLine) {
+            // OSM coastline direction keeps land on the left and sea on the right.
+            // Extend the mapped sea side into the bay instead of drawing a narrow blue stripe.
+            const nx = -dz / length, nz = dx / length;
+            const shorelineOffset = 5.5, seaDepth = 1400;
+            const baseY = (groundHeightAt(terrain, this.roadSegments, a.x, a.z) +
+              groundHeightAt(terrain, this.roadSegments, b.x, b.z)) / 2 + 0.045;
+            const vertex = waterwayPositions.length / 3;
+            waterwayPositions.push(
+              a.x + nx * shorelineOffset, baseY, a.z + nz * shorelineOffset,
+              a.x + nx * seaDepth, baseY, a.z + nz * seaDepth,
+              b.x + nx * seaDepth, baseY, b.z + nz * seaDepth,
+              b.x + nx * shorelineOffset, baseY, b.z + nz * shorelineOffset
+            );
+            waterwayIndices.push(vertex, vertex + 2, vertex + 1, vertex, vertex + 3, vertex + 2);
+            continue;
+          }
           const nx = -dz / length * width / 2;
           const nz = dx / length * width / 2;
           const baseY = (groundHeightAt(terrain, this.roadSegments, a.x, a.z) +
@@ -2063,6 +2080,7 @@ export class CityWorld {
         this.streamFailures.delete(key);
         return chunk;
       } catch (error) {
+        for (const id of ids) this.streamSeenIds.delete(id);
         for (const body of bodies) {
           try { this.physics.removeRigidBody(body); } catch (_) {}
         }
