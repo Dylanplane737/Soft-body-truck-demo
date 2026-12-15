@@ -112,7 +112,7 @@ export class PlayerCar {
       { x: -1.34, y: -0.40, z: 0.96 }
     ];
     const suspensionDown = { x: 0, y: -1, z: 0 };
-    const axle = { x: 0, y: 0, z: 1 }; // Match the wheel mesh axle and this car's -X forward direction.
+    const axle = { x: 0, y: 0, z: 1 }; // Match the wheel mesh axle and Rapier's local +X forward direction.
     for (let i = 0; i < this.wheelPositions.length; i++) {
       this.vehicle.addWheel(this.wheelPositions[i], suspensionDown, axle, 0.28, 0.39);
       this.vehicle.setWheelSuspensionStiffness(i, 32);
