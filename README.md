@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.3** focuses on getting the game to launch and load a real mapped city reliably.
+A browser-based, real-world driving simulator. Version **0.4** focuses on correcting vehicle stance and steering and adding an interactive map for choosing teleport destinations.
 
 ## Open the game
 
@@ -30,6 +30,14 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **C:** cycle chase, hood and high cameras
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.4 scope: vehicle setup and world map
+
+- Set the vehicle spawn height to match the four wheel contact points instead of starting above the usable suspension range.
+- Lower the visible body over the wheels and align the chassis collider with the body so the car no longer looks perched high above its suspension.
+- Match the steering sign to the vehicle controller's left/right convention.
+- Add an interactive OpenStreetMap view: click a destination and load real roads and buildings around those coordinates.
+- Load Leaflet as a separate browser script so a map-library loading issue cannot prevent the driving simulator from starting.
 
 ## 0.3 scope: make the game load
 
