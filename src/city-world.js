@@ -142,8 +142,16 @@ export class CityWorld {
 
   async load(query, onStatus = () => {}) {
     const place = query && typeof query === 'object' ? query : await this.findPlace(query);
+    if (!place || place.lat === null || place.lat === undefined ||
+      place.lon === null || place.lon === undefined ||
+      !Number.isFinite(Number(place.lat)) || !Number.isFinite(Number(place.lon))) {
+      throw new Error('The place search returned an incomplete location. Try searching by a nearby street address or city name.');
+    }
     const lat = Number(place.lat);
     const lon = Number(place.lon);
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      throw new Error('The place search returned coordinates outside the valid latitude/longitude range.');
+    }
     const displayName = (place.display_name || 'selected location').split(',').slice(0, 3).join(',');
 
     onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
