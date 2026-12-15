@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+const SPAWN_HEIGHT = 1.08;
+const BODY_VISUAL_OFFSET = -1.12;
+const CHASSIS_COLLIDER_OFFSET = -0.34;
+
 export class PlayerCar {
   constructor(scene, physics, rapier) {
     this.scene = scene;
@@ -20,7 +24,7 @@ export class PlayerCar {
 
   createVisual() {
     const bodyVisual = new THREE.Group();
-    bodyVisual.position.y = -0.78; // Align the rendered body with the physics chassis.
+    bodyVisual.position.y = BODY_VISUAL_OFFSET; // Lower body over the wheels; chassis remains suspension reference.
     this.root.add(bodyVisual);
 
     const paint = new THREE.MeshStandardMaterial({ color: 0x267eb7, metalness: 0.48, roughness: 0.34 });
@@ -84,14 +88,16 @@ export class PlayerCar {
     const spawnRotation = { x: 0, y: Math.sin(-Math.PI / 4), z: 0, w: Math.cos(-Math.PI / 4) };
     this.chassis = this.physics.createRigidBody(
       R.RigidBodyDesc.dynamic()
-        .setTranslation(0, 1.45, 0)
+        .setTranslation(0, SPAWN_HEIGHT, 0)
         .setRotation(spawnRotation)
         .setCanSleep(false)
         .setLinearDamping(0.025)
         .setAngularDamping(0.42)
     );
     this.physics.createCollider(
-      R.ColliderDesc.cuboid(2.03, 0.43, 0.91).setDensity(7.5).setFriction(0.75).setRestitution(0.04),
+      R.ColliderDesc.cuboid(2.03, 0.43, 0.91)
+        .setTranslation(0, CHASSIS_COLLIDER_OFFSET, 0)
+        .setDensity(7.5).setFriction(0.75).setRestitution(0.04),
       this.chassis
     );
 
@@ -116,7 +122,7 @@ export class PlayerCar {
   reset(spawn) {
     const yaw = Number.isFinite(spawn?.yaw) ? spawn.yaw : -Math.PI / 2;
     const rotation = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
-    this.chassis.setTranslation({ x: spawn?.x || 0, y: 1.45, z: spawn?.z || 0 }, true);
+    this.chassis.setTranslation({ x: spawn?.x || 0, y: SPAWN_HEIGHT, z: spawn?.z || 0 }, true);
     this.chassis.setRotation(rotation, true);
     this.chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
@@ -136,8 +142,8 @@ export class PlayerCar {
       const steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
       const steerLimit = this.maxSteer * Math.max(0.44, 1 - speed / 48);
       const currentSteer = this.vehicle.wheelSteering(0) || 0;
-      // Rapier's wheel-steering sign is opposite the game's left/right input convention.
-      const targetSteer = -steerInput * steerLimit;
+      // Positive input matches right and negative input matches left in this vehicle's local frame.
+      const targetSteer = steerInput * steerLimit;
       const steer = currentSteer + (targetSteer - currentSteer) * 0.24;
 
       this.vehicle.setWheelEngineForce(2, drive * this.engineForce);
