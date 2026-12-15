@@ -1995,7 +1995,15 @@ export class CityWorld {
       const roads = unique(roadsRaw, 'roads');
       const buildings = unique(buildingsRaw, 'buildings');
       const features = unique(featuresRaw, 'features');
-      if (!roads.length && !buildings.length && !features.length) return null;
+      if (!roads.length && !buildings.length && !features.length) {
+        if (roadsRaw.length || buildingsRaw.length || featuresRaw.length) {
+          const emptyChunk = { key, x: cellX, z: cellZ, group: null, bodies: [], ids, roadSegments: [],
+            counts: { roads: 0, buildings: 0, trees: 0, parkingLots: 0, parks: 0, water: 0, churches: 0 } };
+          this.streamChunks.set(key, emptyChunk);
+          return emptyChunk;
+        }
+        throw new Error('No mapped roads, buildings, or neighborhood features were returned for this area.');
+      }
 
       const saved = {
         group: this.group, staticBodies: this.staticBodies,
@@ -2100,7 +2108,11 @@ export class CityWorld {
     const cellZ = Math.round(target.z / STREAM_CHUNK_METERS);
     if (cellX !== 0 || cellZ !== 0) await this.loadStreamingChunk(cellX, cellZ, this.streamGeneration);
     this.updateStreamingPosition(target.x, target.z);
-    return this.findSpawnNear(target.x, target.z);
+    const spawn = this.findSpawnNear(target.x, target.z);
+    if (Math.hypot(spawn.x - target.x, spawn.z - target.z) > STREAM_QUERY_RADIUS * 0.9) {
+      throw new Error('No nearby mapped road was found at that destination. Choose a point closer to a road.');
+    }
+    return spawn;
   }
 
   findSpawnNear(targetX, targetZ) {
