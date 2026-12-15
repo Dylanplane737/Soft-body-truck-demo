@@ -160,7 +160,7 @@ function animate(time) {
   if (car && worldReady) {
     car.update(dt, input);
     const state = car.getState();
-    const forward = new THREE.Vector3(-1, 0, 0).applyQuaternion(state.rotation).normalize();
+    const forward = new THREE.Vector3(1, 0, 0).applyQuaternion(state.rotation).normalize();
     let desiredPosition, lookAt;
     if (cameraMode === 1) {
       desiredPosition = state.position.clone().addScaledVector(forward, 0.8).add(new THREE.Vector3(0, 1.65, 0));
