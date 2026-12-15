@@ -1,24 +1,16 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.3** focuses on one goal: reliably starting the 3D engine and loading a real mapped city.
+A browser-based, real-world driving simulator. Version **0.3** focuses on getting the game to launch and load a real mapped city reliably.
 
-## Open the live game
+## Open the game
 
-The easiest way to play is the hosted HTTPS site:
+**Play Dylan.Earth:** https://dylanplane737.github.io/Soft-body-truck-demo/
 
-`https://dylanplane737.github.io/Soft-body-truck-demo/`
+The repository's GitHub Pages branch deployment completed successfully for the latest site update. The site is served over HTTPS, which allows the browser to load the JavaScript ES modules used by the game.
 
-The first time, enable GitHub Pages once:
+Do not open `index.html` from inside a downloaded ZIP. Browsers block ES-module imports on `file://` URLs. If the local ZIP page displays the launch warning, use the live HTTPS link above instead.
 
-1. Open the repository **Settings**.
-2. Open **Pages**.
-3. Under **Build and deployment → Source**, select **GitHub Actions**.
-4. Open the **Actions** tab and wait for **Deploy Dylan.Earth to GitHub Pages** to finish successfully.
-5. Visit the live game link above. Future pushes to `main` redeploy it automatically.
-
-Do not open `index.html` from inside a downloaded ZIP. The browser blocks ES-module imports on `file://` URLs. If you see the ZIP-launch message, use the live HTTPS site instead.
-
-## Run it
+## Run locally
 
 Serve the repository over HTTP; do not open `index.html` directly as a `file://` URL.
 
@@ -26,7 +18,7 @@ Serve the repository over HTTP; do not open `index.html` directly as a `file://`
 python3 -m http.server 8000
 ```
 
-Then open [http://localhost:8000](http://localhost:8000). The repository can also be deployed as a static GitHub Pages site from the root of the `main` branch.
+Then open [http://localhost:8000](http://localhost:8000).
 
 ## Controls
 
@@ -43,15 +35,14 @@ Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
 - Rename the game and UI to Dylan.Earth.
 - Load Three.js and Rapier physics through the browser import map.
-- Show a useful error when a module fails instead of leaving an endless loading screen.
-- Keep the render loop visible while physics and map data initialize.
+- Show a clear explanation when someone opens the ZIP over `file://`.
 - Use Photon for browser-friendly place lookup, with Nominatim as a fallback.
 - Try multiple public Overpass servers when downloading real road and building data.
 - Use a smaller map extract and cap geometry/collider counts to avoid oversized first loads.
 - Correct the Rapier vehicle-controller update sequence and exclude dynamic bodies from wheel raycasts.
 - Keep the previous loaded city available if a replacement city search fails.
 
-This is a loading/reliability update, not a feature expansion. AI traffic, pedestrians, public transportation, multiplayer, streaming beyond the initial area, detailed elevation and soft-body vehicle deformation are not part of 0.3.
+This is a loading/reliability update, not a feature expansion. AI traffic, pedestrians, public transportation, multiplayer, large-area streaming, detailed elevation and soft-body vehicle deformation are not part of 0.3.
 
 ## Technology
 
