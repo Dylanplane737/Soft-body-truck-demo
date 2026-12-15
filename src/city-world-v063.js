@@ -1133,14 +1133,40 @@ export class CityWorld {
     const crossMaterial = new THREE.MeshStandardMaterial({ color: 0xe4ddca, roughness: 0.85 });
     let built = 0;
 
+    const campusAreas = [];
+    for (const feature of ways) {
+      const tags = feature?.tags || {};
+      const isCampusOutline = /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
+        tags.landuse === 'education' || tags.education === 'school';
+      if (!isCampusOutline || tags.building || tags['building:part']) continue;
+      const outline = cleanGeoPoints(feature.geometry);
+      if (outline.length < 4) continue;
+      const polygon = outline.map(point => localPoint(Number(point.lat), Number(point.lon), this.origin));
+      if (polygon.length > 2) campusAreas.push(polygon.slice(0, -1));
+    }
+    const centerForFeature = feature => {
+      const points = cleanGeoPoints(feature?.geometry);
+      if (!points.length) return null;
+      let x = 0, z = 0, count = 0;
+      for (const point of points) {
+        const local = localPoint(Number(point.lat), Number(point.lon), this.origin);
+        x += local.x; z += local.z; count++;
+      }
+      return count ? { x: x / count, z: z / count } : null;
+    };
+    const isInsideSchoolGrounds = feature => {
+      const center = centerForFeature(feature);
+      return Boolean(center && campusAreas.some(polygon => pointInPolygon(center.x, center.z, polygon)));
+    };
     const orderedWays = ways.slice().sort((left, right) => {
       const priority = feature => {
         const tags = feature?.tags || {};
         const building = String(tags.building || '').toLowerCase();
         const educational = /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
           /^(school|college|university|kindergarten)$/.test(building) ||
-          tags.landuse === 'education';
-        return educational ? 100 : tags['building:part'] ? 35 : 0;
+          tags.landuse === 'education' || tags.education === 'school';
+        return educational ? 150 : isInsideSchoolGrounds(feature) ? 110 :
+          tags['building:part'] ? 35 : 0;
       };
       return priority(right) - priority(left);
     });
@@ -1163,7 +1189,16 @@ export class CityWorld {
       const width = maxX - minX, depth = maxZ - minZ;
       const tags = way.tags || {};
       const buildingType = String(tags.building || tags['building:part'] || '').toLowerCase();
-      const mappedHeight = buildingHeight(tags, way.id);
+      const buildingCenter = {
+        x: footprintMetrics.points.reduce((sum, point) => sum + point.x, 0) / footprintMetrics.points.length,
+        z: footprintMetrics.points.reduce((sum, point) => sum + point.z, 0) / footprintMetrics.points.length
+      };
+      const onSchoolCampus = campusAreas.some(polygon =>
+        pointInPolygon(buildingCenter.x, buildingCenter.z, polygon)
+      );
+      const mappedHeight = onSchoolCampus && !tags.height && !tags['building:levels']
+        ? Math.max(8.5, buildingHeight(tags, way.id))
+        : buildingHeight(tags, way.id);
       const levelTag = parseFloat(tags['building:levels'] || '');
       const explicitUse = String(tags['building:use'] || tags.use || '').toLowerCase();
       const clearlyNonResidential = Boolean(tags.shop || tags.office || tags.amenity || tags.industrial ||
@@ -1183,20 +1218,26 @@ export class CityWorld {
       const isSmallOutbuilding = isShed || isGarage;
       const isChurch = isChurchBuilding(tags);
       const isCampus = /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
-        /^(school|college|university|kindergarten)$/.test(buildingType) || tags.landuse === 'education';
+        /^(school|college|university|kindergarten)$/.test(buildingType) ||
+        tags.landuse === 'education' || tags.education === 'school' || onSchoolCampus;
+      const isCampusOutline = /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
+        tags.landuse === 'education' || tags.education === 'school';
       const isBuildingPart = Boolean(tags['building:part']) || buildingType === 'part';
+      const majorPublicBuilding = /^(hospital|public|civic|university|college|school|kindergarten)$/.test(buildingType) ||
+        /^(hospital|school|college|university)$/.test(tags.amenity || '');
       const maxDimension = isCampus ? 950 : isBuildingPart ? 650 :
-        /^(hospital|public|civic|university|college)$/.test(buildingType) ? 520 : 240;
+        majorPublicBuilding ? 520 : 240;
+      const footprintDimension = Math.max(footprintMetrics.longSpan, footprintMetrics.shortSpan);
       if (tags.amenity === 'place_of_worship' && !tags.building && !tags['building:part'] &&
         (width > 45 || depth > 45)) continue;
-      if (width < 2 || depth < 2 || width > maxDimension || depth > maxDimension) continue;
+      if (footprintDimension < 2 || footprintDimension > maxDimension) continue;
 
       const shape = new THREE.Shape();
       shape.moveTo(cleaned[0].x, -cleaned[0].z);
       for (let i = 1; i < cleaned.length; i++) shape.lineTo(cleaned[i].x, -cleaned[i].z);
       shape.closePath();
 
-      if (isCampus && !tags.building && !tags['building:part']) {
+      if (isCampusOutline && !tags.building && !tags['building:part']) {
         const campusGeometry = new THREE.ShapeGeometry(shape);
         campusGeometry.rotateX(-Math.PI / 2);
         this.group.add(new THREE.Mesh(campusGeometry,
