@@ -189,8 +189,7 @@ export class CityWorld {
             const px = -uz * 0.055, pz = ux * 0.055;
             const sx = a.x + ux * d, sz = a.z + uz * d;
             const ex = a.x + ux * end, ez = a.z + uz * end;
-            markingPositions.push(sx + px, 0.04, sz + pz, sx - px, 0.04, sz - pz);
-            markingPositions.push(ex + px, 0.04, ez + pz, ex - px, 0.04, ez - pz);
+            markingPositions.push(sx, 0.04, sz, ex, 0.04, ez);
           }
         }
       }
