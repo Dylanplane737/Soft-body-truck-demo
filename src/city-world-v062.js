@@ -331,7 +331,7 @@ function makePitchedRoofGeometries(footprint, eaveY, rise, shapeHint = '') {
   // Irregular/L-shaped outlines and explicitly flat roofs get a clean footprint-matched
   // cap instead of a stretched or self-crossing gable.
   if (hint === 'flat' || hint === 'skillion' || info.rectangularity < 0.78 ||
-    info.longSpan < 3.2 || info.shortSpan < 1.8 || info.aspectRatio < 1.08) {
+    info.longSpan < 3.2 || info.shortSpan < 1.8) {
     return flatRoof();
   }
 
@@ -997,10 +997,14 @@ export class CityWorld {
     const roofMaterials = [0x494b50, 0x5b3f38, 0x6b5142, 0x393d43, 0x765044, 0x55575a]
       .map(color => new THREE.MeshStandardMaterial({ color, roughness: 0.96, side: THREE.DoubleSide }));
     const windowPositions = [], windowIndices = [];
+    const doorPositions = [], doorIndices = [];
     const buildingColliderPositions = [], buildingColliderIndices = [];
     const windowMaterial = new THREE.MeshStandardMaterial({
       color: 0x263d50, metalness: 0.18, roughness: 0.3,
       emissive: 0x111d27, emissiveIntensity: 0.12, side: THREE.DoubleSide
+    });
+    const doorMaterial = new THREE.MeshStandardMaterial({
+      color: 0x594333, roughness: 0.92, side: THREE.DoubleSide
     });
     const churchMaterial = new THREE.MeshStandardMaterial({ color: 0xd7d0bd, roughness: 0.95 });
     const crossMaterial = new THREE.MeshStandardMaterial({ color: 0xe4ddca, roughness: 0.85 });
@@ -1191,12 +1195,32 @@ export class CityWorld {
       const windowRows = isResidential ? Math.min(2, floors)
         : isSmallOutbuilding ? 0
         : Math.max(1, Math.min(24, Number.isFinite(levelTag) && levelTag > 0 ? Math.round(levelTag) : Math.floor(wallHeight / 3.2)));
+      let addedResidentialDoor = false;
       for (let i = 0; i < cleaned.length - 1; i++) {
         const a = cleaned[i], b = cleaned[i + 1];
         const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
         if (length < 5 || isChurch || isSmallOutbuilding) continue;
         const ux = dx / length, uz = dz / length;
         const nx = dz / length * outwardSign, nz = -dx / length * outwardSign;
+
+        // One simple entrance makes a detached house read less like a repeated office facade.
+        if (isResidential && !addedResidentialDoor) {
+          const doorWidth = Math.min(0.98, length * 0.22);
+          const doorHeight = Math.min(2.15, wallHeight - 0.3);
+          const cx = (a.x + b.x) / 2 + nx * 0.055;
+          const cz = (a.z + b.z) / 2 + nz * 0.055;
+          const leftX = cx - ux * doorWidth / 2, leftZ = cz - uz * doorWidth / 2;
+          const rightX = cx + ux * doorWidth / 2, rightZ = cz + uz * doorWidth / 2;
+          const doorVertex = doorPositions.length / 3;
+          doorPositions.push(
+            leftX, 0.06, leftZ, rightX, 0.06, rightZ,
+            rightX, doorHeight, rightZ, leftX, doorHeight, leftZ
+          );
+          doorIndices.push(doorVertex, doorVertex + 1, doorVertex + 2,
+            doorVertex, doorVertex + 2, doorVertex + 3);
+          addedResidentialDoor = true;
+        }
+
         const spacing = isResidential ? 6.6 : 2.65;
         const columns = Math.min(24, Math.max(1, Math.floor(length / spacing)));
         const windowWidth = Math.min(isResidential ? 1.2 : 1.15, (length / (columns + 1)) * (isResidential ? 0.48 : 0.55));
@@ -1233,6 +1257,13 @@ export class CityWorld {
       windowGeometry.setIndex(windowIndices);
       windowGeometry.computeVertexNormals();
       this.group.add(new THREE.Mesh(windowGeometry, windowMaterial));
+    }
+    if (doorPositions.length) {
+      const doorGeometry = new THREE.BufferGeometry();
+      doorGeometry.setAttribute('position', new THREE.Float32BufferAttribute(doorPositions, 3));
+      doorGeometry.setIndex(doorIndices);
+      doorGeometry.computeVertexNormals();
+      this.group.add(new THREE.Mesh(doorGeometry, doorMaterial));
     }
     this.buildingCount = built;
   }
