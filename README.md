@@ -28,6 +28,7 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **Space:** brake
 - **R:** reset to the mapped spawn road
 - **C:** cycle chase, hood and high cameras
+- **MAP:** open the world map, click a destination, then choose **Teleport here**
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
