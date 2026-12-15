@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { CityWorld } from './city-world-v062.js';
 import { PlayerCar } from './vehicle.js?v=0.6.2';
 
-const BUILD_VERSION = '0.5.3';
+const BUILD_VERSION = '0.6.2';
 const $ = id => document.getElementById(id);
 const canvas = $('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
