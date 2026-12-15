@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.5.3** uses fresh entry and world-loader module paths and exposes the exact error stack and city-load stage when generation fails.
+A browser-based, real-world driving simulator. Version **0.6.0** adds more recognizable homes and roofs, yard and park trees, mapped parking lots, and distinct worship-site buildings.
 
 ## Open the game
 
@@ -31,6 +31,18 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** open the world map, click a destination, then choose **Teleport here**
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.6.0 scope: more believable neighborhoods
+
+- Recognize mapped detached homes, bungalows, semidetached houses, and terraces separately from commercial and office blocks.
+- Give homes shorter walls, fewer and wider windows, varied siding colours, and pitched gable roofs.
+- Give churches and other mapped places of worship a distinct roof, tower, spire, and (where appropriate) cross.
+- Request mapped parks, woodland, tree rows, individual tree points, parking polygons, and worship-site points as optional neighborhood data.
+- Render mapped parking areas as asphalt lots with painted parking-bay lines.
+- Place trees from map points and tree rows, plus limited yard and park placement. Tree placement rejects road-clearance zones, building footprints, and parking areas.
+- Keep the additional query optional, so a map server that lacks the new features does not prevent roads and buildings from loading.
+
+The level of detail depends on OpenStreetMap coverage. Generic building footprints still use conservative fallbacks, and unmapped features cannot be reproduced exactly.
 
 ## 0.5.3 scope: unique modules and actionable crash reports
 
