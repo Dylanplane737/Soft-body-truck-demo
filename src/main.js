@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import L from 'leaflet';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CityWorld } from './city-world.js';
 import { PlayerCar } from './vehicle.js';
@@ -30,6 +29,7 @@ let rapier, physics, city, car, loading = false, worldReady = false, lastSpawn =
 let cameraMode = 0;
 let locationMap = null;
 let mapMarker = null;
+let selectedMapPoint = null;
 let toastTimer = null;
 let previousTime = 0;
 
@@ -97,6 +97,9 @@ function loadCity(query) {
       locationMap.setView([Number(city.origin.lat), Number(city.origin.lon)], 15);
       if (mapMarker) mapMarker.setLatLng([Number(city.origin.lat), Number(city.origin.lon)]);
     }
+    selectedMapPoint = null;
+    $('teleport-map').disabled = true;
+    $('map-selection').textContent = 'Select a destination on the map';
     worldReady = true;
     setWorldStatus('WORLD READY', result.roads.toLocaleString() + ' road sections · ' + result.buildings.toLocaleString() + ' generated buildings. Drive anywhere in this loaded area.');
     hideLoading();
@@ -109,30 +112,47 @@ function loadCity(query) {
 }
 
 function openLocationMap() {
-  $('map-overlay').classList.remove('hidden');
-  if (!locationMap) {
-    locationMap = L.map('location-map', { zoomControl: true }).setView(
-      city.origin ? [Number(city.origin.lat), Number(city.origin.lon)] : [37.0299, -76.3452], 14
-    );
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(locationMap);
-    locationMap.on('click', event => {
-      const lat = event.latlng.lat, lon = event.latlng.lng;
-      if (mapMarker) mapMarker.setLatLng(event.latlng);
-      else mapMarker = L.marker(event.latlng).addTo(locationMap);
-      $('map-selection').textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
-      $('teleport-map').disabled = false;
-      $('teleport-map').onclick = () => {
-        $('map-overlay').classList.add('hidden');
-        loadCity({ lat: String(lat), lon: String(lon), display_name: `Map location (${lat.toFixed(4)}, ${lon.toFixed(4)})` });
-      };
-    });
+  const L = window.L;
+  if (!L || typeof L.map !== 'function') {
+    toast('The map library did not load. Check your connection and reload Dylan.Earth.');
+    console.error('Leaflet is unavailable; check the Leaflet script request in index.html.');
+    return;
   }
-  setTimeout(() => locationMap.invalidateSize(), 60);
-  if (city.origin) locationMap.setView([Number(city.origin.lat), Number(city.origin.lon)], 15);
-}
 
+  $('map-overlay').classList.remove('hidden');
+  try {
+    if (!locationMap) {
+      locationMap = L.map('location-map', { zoomControl: true, scrollWheelZoom: true, tap: true });
+      const center = city.origin ? [Number(city.origin.lat), Number(city.origin.lon)] : [37.0299, -76.3452];
+      locationMap.setView(center, 14);
+      const tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+      });
+      tiles.on('tileerror', () => {
+        if (!locationMap._tileErrorShown) {
+          locationMap._tileErrorShown = true;
+          toast('Map tiles could not load. Check your connection and try again.');
+        }
+      });
+      tiles.addTo(locationMap);
+      locationMap.on('click', event => {
+        selectedMapPoint = { lat: event.latlng.lat, lon: event.latlng.lng };
+        if (mapMarker) mapMarker.setLatLng(event.latlng);
+        else mapMarker = L.marker(event.latlng).addTo(locationMap);
+        $('map-selection').textContent = selectedMapPoint.lat.toFixed(5) + ', ' + selectedMapPoint.lon.toFixed(5);
+        $('teleport-map').disabled = false;
+      });
+    } else {
+      const center = city.origin ? [Number(city.origin.lat), Number(city.origin.lon)] : [37.0299, -76.3452];
+      locationMap.setView(center, 14);
+    }
+    setTimeout(() => locationMap.invalidateSize(true), 100);
+  } catch (error) {
+    console.error('Could not open the world map:', error);
+    $('map-overlay').classList.add('hidden');
+    toast('Could not open the map: ' + (error.message || String(error)));
+  }
+}
 function animate(time) {
   requestAnimationFrame(animate);
   const dt = Math.min((time - previousTime) / 1000 || 0, 0.05);
@@ -180,6 +200,16 @@ async function start() {
       toast(worldReady ? 'Car reset to the nearest mapped road.' : 'Load a city first.');
     });
     $('open-map').addEventListener('click', openLocationMap);
+    $('teleport-map').addEventListener('click', () => {
+      if (!selectedMapPoint || loading) return;
+      const destination = {
+        lat: String(selectedMapPoint.lat),
+        lon: String(selectedMapPoint.lon),
+        display_name: 'Map location (' + selectedMapPoint.lat.toFixed(4) + ', ' + selectedMapPoint.lon.toFixed(4) + ')'
+      };
+      $('map-overlay').classList.add('hidden');
+      loadCity(destination);
+    });
     $('close-map').addEventListener('click', () => $('map-overlay').classList.add('hidden'));
     $('map-overlay').addEventListener('click', event => {
       if (event.target === $('map-overlay')) $('map-overlay').classList.add('hidden');
@@ -193,6 +223,11 @@ async function start() {
       else document.exitFullscreen?.();
     });
     addEventListener('keydown', event => {
+      if (!$('map-overlay').classList.contains('hidden')) {
+        if (event.code === 'Escape') $('map-overlay').classList.add('hidden');
+        event.preventDefault();
+        return;
+      }
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) event.preventDefault();
       keys[event.code] = true;
       updateInput();
