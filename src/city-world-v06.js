@@ -1,0 +1,1202 @@
+import * as THREE from 'three';
+
+const ROAD_WIDTH = {
+  motorway: 15, trunk: 13, primary: 11, secondary: 9,
+  tertiary: 8, unclassified: 7, residential: 7,
+  living_street: 6, service: 5, road: 6
+};
+const ROAD_TYPES = Object.keys(ROAD_WIDTH).join('|');
+const BUILDING_COLORS = [0xc5c1b7, 0xb7c2c8, 0xc9b79e, 0x969f9c, 0xd0cfc7, 0xaab3bd];
+
+function localPoint(lat, lon, origin) {
+  if (!isValidGeoPoint(origin)) {
+    throw new Error('Map geometry could not be built because the city origin was missing or invalid.');
+  }
+  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) {
+    throw new Error('Map geometry contained a coordinate that was not a valid number.');
+  }
+  const radius = 6378137;
+  const originLat = Number(origin.lat);
+  const originLon = Number(origin.lon);
+  return {
+    x: (Number(lon) - originLon) * Math.PI / 180 * radius * Math.cos(originLat * Math.PI / 180),
+    z: -(Number(lat) - originLat) * Math.PI / 180 * radius
+  };
+}
+function distanceToSegmentOrigin(a, b) {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const t = Math.max(0, Math.min(1, -(a.x * dx + a.z * dz) / (dx * dx + dz * dz || 1)));
+  return { x: a.x + dx * t, z: a.z + dz * t, dx, dz, distance: Math.hypot(a.x + dx * t, a.z + dz * t) };
+}
+function isValidGeoPoint(point) {
+  if (!point || typeof point !== 'object') return false;
+  const lat = point.lat;
+  const lon = point.lon;
+  if (lat === null || lat === undefined || lon === null || lon === undefined) return false;
+  if ((typeof lat === 'string' && !lat.trim()) || (typeof lon === 'string' && !lon.trim())) return false;
+  const numericLat = Number(lat);
+  const numericLon = Number(lon);
+  return Number.isFinite(numericLat) && Number.isFinite(numericLon) &&
+    numericLat >= -90 && numericLat <= 90 &&
+    numericLon >= -180 && numericLon <= 180;
+}
+
+function cleanGeoPoints(points) {
+  return Array.isArray(points) ? points.filter(isValidGeoPoint) : [];
+}
+
+function sameGeoPoint(a, b) {
+  if (!isValidGeoPoint(a) || !isValidGeoPoint(b)) return false;
+  return Math.abs(Number(a.lat) - Number(b.lat)) < 1e-7 &&
+    Math.abs(Number(a.lon) - Number(b.lon)) < 1e-7;
+}
+
+function stitchOuterRings(relation) {
+  const pending = (Array.isArray(relation?.members) ? relation.members : [])
+    .filter(member => member && member.type === 'way' && (!member.role || member.role === 'outer') &&
+      Array.isArray(member.geometry))
+    .map(member => cleanGeoPoints(member.geometry))
+    .filter(geometry => geometry.length >= 2)
+    .map(geometry => geometry.slice());
+  const rings = [];
+
+  while (pending.length) {
+    const ring = pending.shift();
+    let changed = true;
+    let guard = 0;
+    while (changed && pending.length && guard++ < 100) {
+      changed = false;
+      if (sameGeoPoint(ring[0], ring[ring.length - 1])) break;
+      for (let i = 0; i < pending.length; i++) {
+        const segment = pending[i];
+        const first = ring[0], last = ring[ring.length - 1];
+        if (sameGeoPoint(last, segment[0])) ring.push(...segment.slice(1));
+        else if (sameGeoPoint(last, segment[segment.length - 1])) ring.push(...segment.slice().reverse().slice(1));
+        else if (sameGeoPoint(first, segment[segment.length - 1])) ring.unshift(...segment.slice(0, -1));
+        else if (sameGeoPoint(first, segment[0])) ring.unshift(...segment.slice(1).reverse());
+        else continue;
+        pending.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+    if (ring.length >= 4 && sameGeoPoint(ring[0], ring[ring.length - 1])) rings.push(ring);
+  }
+  return rings;
+}
+
+function interpolateTerrain(terrain, x, z) {
+  const { gridSize, radius, elevations } = terrain;
+  const gx = THREE.MathUtils.clamp((x + radius) / (radius * 2) * (gridSize - 1), 0, gridSize - 1);
+  const gz = THREE.MathUtils.clamp((z + radius) / (radius * 2) * (gridSize - 1), 0, gridSize - 1);
+  const x0 = Math.floor(gx), z0 = Math.floor(gz);
+  const x1 = Math.min(gridSize - 1, x0 + 1), z1 = Math.min(gridSize - 1, z0 + 1);
+  const tx = gx - x0, tz = gz - z0;
+  const at = (ix, iz) => elevations[iz * gridSize + ix] - terrain.baseElevation;
+  const a = THREE.MathUtils.lerp(at(x0, z0), at(x1, z0), tx);
+  const b = THREE.MathUtils.lerp(at(x0, z1), at(x1, z1), tx);
+  return THREE.MathUtils.lerp(a, b, tz);
+}
+
+function distanceToRoads(x, z, segments) {
+  let best = Infinity;
+  for (const segment of segments) {
+    const dx = segment.b.x - segment.a.x;
+    const dz = segment.b.z - segment.a.z;
+    const lengthSquared = dx * dx + dz * dz || 1;
+    const t = THREE.MathUtils.clamp(((x - segment.a.x) * dx + (z - segment.a.z) * dz) / lengthSquared, 0, 1);
+    const px = segment.a.x + dx * t;
+    const pz = segment.a.z + dz * t;
+    const distance = Math.hypot(x - px, z - pz);
+    if (distance < best) best = distance;
+  }
+  return best;
+}
+
+function isResidentialBuilding(tags = {}) {
+  return /^(house|detached|semidetached_house|bungalow|terrace|residential|cabin)$/.test(
+    String(tags.building || '').toLowerCase()
+  );
+}
+function isChurchBuilding(tags = {}) {
+  return /^(church|chapel|cathedral|mosque|synagogue|temple|religious)$/.test(
+    String(tags.building || '').toLowerCase()
+  ) || tags.amenity === 'place_of_worship';
+}
+function pointInPolygon(x, z, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[i], b = polygon[j];
+    if (((a.z > z) !== (b.z > z)) &&
+      x < (b.x - a.x) * (z - a.z) / ((b.z - a.z) || 1e-9) + a.x) inside = !inside;
+  }
+  return inside;
+}
+function distanceToPolygonEdge(x, z, polygon) {
+  let best = Infinity;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const t = THREE.MathUtils.clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    best = Math.min(best, Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t)));
+  }
+  return best;
+}
+function distanceToRoadEdge(x, z, segments) {
+  let best = Infinity;
+  for (const segment of segments) {
+    const dx = segment.b.x - segment.a.x, dz = segment.b.z - segment.a.z;
+    const t = THREE.MathUtils.clamp(((x - segment.a.x) * dx + (z - segment.a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    const distance = Math.hypot(x - (segment.a.x + dx * t), z - (segment.a.z + dz * t));
+    best = Math.min(best, distance - segment.width / 2);
+  }
+  return best;
+}
+function groundHeightAt(terrain, roads, x, z) {
+  if (!terrain) return 0;
+  const nearestRoad = distanceToRoads(x, z, roads);
+  const t = THREE.MathUtils.clamp((nearestRoad - 9) / 34, 0, 1);
+  const blend = t * t * (3 - 2 * t);
+  return -0.045 + THREE.MathUtils.clamp(interpolateTerrain(terrain, x, z), -75, 75) * blend;
+}
+function makeGableRoofGeometry(minX, maxX, minZ, maxZ, eaveY, rise) {
+  const overhang = 0.28;
+  minX -= overhang; maxX += overhang; minZ -= overhang; maxZ += overhang;
+  const positions = [], indices = [];
+  const quad = (a, b, c, d) => {
+    const k = positions.length / 3;
+    positions.push(...a, ...b, ...c, ...d);
+    indices.push(k, k + 1, k + 2, k, k + 2, k + 3);
+  };
+  const triangle = (a, b, c) => {
+    const k = positions.length / 3;
+    positions.push(...a, ...b, ...c);
+    indices.push(k, k + 1, k + 2);
+  };
+  const ridgeY = eaveY + rise;
+  if (maxX - minX >= maxZ - minZ) {
+    const midZ = (minZ + maxZ) / 2;
+    const a = [minX, eaveY, minZ], b = [maxX, eaveY, minZ];
+    const c = [maxX, eaveY, maxZ], d = [minX, eaveY, maxZ];
+    const r1 = [minX, ridgeY, midZ], r2 = [maxX, ridgeY, midZ];
+    quad(a, b, r2, r1); quad(r1, r2, c, d);
+    triangle(a, r1, d); triangle(b, c, r2);
+  } else {
+    const midX = (minX + maxX) / 2;
+    const a = [minX, eaveY, minZ], b = [minX, eaveY, maxZ];
+    const c = [maxX, eaveY, maxZ], d = [maxX, eaveY, minZ];
+    const r1 = [midX, ridgeY, minZ], r2 = [midX, ridgeY, maxZ];
+    quad(a, r1, r2, b); quad(r1, d, c, r2);
+    triangle(a, d, r1); triangle(b, r2, c);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function buildingHeight(tags, featureId = 0) {
+  const heightText = String(tags.height || '').trim();
+  const rawHeight = parseFloat(heightText.replace(/[^0-9.]/g, ''));
+  const heightMeters = /(?:ft|feet|')/i.test(heightText) ? rawHeight * 0.3048 : rawHeight;
+  if (Number.isFinite(heightMeters) && heightMeters >= 3 && heightMeters <= 180) return heightMeters;
+
+  const levels = parseFloat(tags['building:levels'] || '');
+  if (Number.isFinite(levels) && levels > 0 && levels <= 45) return levels * 3.1;
+
+  // Use mapped building type first, then a stable ID-based variation rather than
+  // giving every untagged building the same six-metre height.
+  const kind = String(tags.building || '').toLowerCase();
+  const seed = Math.abs(Number.parseInt(String(featureId), 10) || 0);
+  const variation = (seed % 7) * 0.55;
+  if (kind === 'industrial' || kind === 'warehouse') return 8.5 + variation;
+  if (['church', 'chapel', 'cathedral', 'mosque', 'synagogue', 'temple', 'religious'].includes(kind)) return 10.5 + variation;
+  if (['apartments', 'commercial', 'office', 'hotel', 'hospital'].includes(kind)) return 12 + variation * 1.5;
+  if (['school', 'university', 'civic', 'public', 'government'].includes(kind)) return 9 + variation;
+  if (['house', 'detached', 'residential', 'semidetached_house', 'terrace'].includes(kind)) return 5.5 + variation * 0.7;
+  if (kind === 'retail') return 6.5 + variation;
+  return 6 + variation;
+}
+
+export class CityWorld {
+  constructor(scene, physics, rapier) {
+    this.scene = scene;
+    this.physics = physics;
+    this.RAPIER = rapier;
+    this.group = new THREE.Group();
+    this.scene.add(this.group);
+    this.staticBodies = [];
+    this.roadSegments = [];
+    this.origin = null;
+    this.label = '';
+    this.roadCount = 0;
+    this.buildingCount = 0;
+    this.treeCount = 0;
+    this.parkingCount = 0;
+    this.parkCount = 0;
+    this.churchCount = 0;
+    this.buildingFootprints = [];
+    this.residentialYards = [];
+    this.parkingPolygons = [];
+    this.placeCache = new Map();
+    this.terrainCache = new Map();
+    this.lastTerrainRequestAt = 0;
+    this.loadPhase = 'Not started';
+  }
+
+  async load(query, onStatus = () => {}) {
+    this.lastLoadError = null;
+    try {
+      return await this.loadInternal(query, onStatus);
+    } catch (error) {
+      this.lastLoadError = {
+        phase: this.loadPhase || 'Unknown',
+        name: error && error.name ? error.name : 'Error',
+        message: error && error.message ? error.message : String(error),
+        stack: error && error.stack ? String(error.stack) : ''
+      };
+      throw error;
+    }
+  }
+
+  async loadInternal(query, onStatus = () => {}) {
+    this.loadPhase = 'Finding place';
+    const place = query && typeof query === 'object' ? query : await this.findPlace(query);
+    this.loadPhase = 'Checking place coordinates';
+    if (!isValidGeoPoint(place)) {
+      throw new Error('The place search returned an incomplete or invalid location. Try a nearby street address or a more specific city name.');
+    }
+    const lat = Number(place.lat);
+    const lon = Number(place.lon);
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      throw new Error('The place search returned coordinates outside the valid latitude/longitude range.');
+    }
+    const displayName = (place.display_name || 'selected location').split(',').slice(0, 3).join(',');
+
+    this.loadPhase = 'Downloading roads';
+    onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
+    const roads = await this.fetchWays(
+      '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 2200;',
+      lat, lon, onStatus, 'roads', 4, true
+    );
+    if (!roads.length) throw new Error('The map service returned no roads for this area. Try searching for a nearby city centre.');
+
+    let buildings = [];
+    try {
+      this.loadPhase = 'Downloading buildings and school footprints';
+      onStatus('Loading building footprints', 'Searching a wider area for buildings, schools, and multipolygon footprints…');
+      const radius = 1100;
+      const latDelta = radius / 111320;
+      const lonDelta = radius / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+      const south = lat - latDelta, north = lat + latDelta;
+      const west = lon - lonDelta, east = lon + lonDelta;
+      const bbox = [south, west, north, east].map(value => value.toFixed(6)).join(',');
+      const buildingQuery = '[out:json][timeout:25];(' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|place_of_worship)$"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|place_of_worship)$"];' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
+        'node(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|place_of_worship)$"];' +
+        ');out geom(' + bbox + ') 1500;';
+      buildings = await this.fetchWays(buildingQuery, lat, lon, onStatus, 'buildings', 3, true);
+    } catch (error) {
+      console.warn('Building footprints unavailable; continuing with roads:', error);
+      onStatus('Finishing the city', 'Roads are ready. Building data was unavailable from the map servers.');
+    }
+
+    let surfaceFeatures = [];
+    try {
+      this.loadPhase = 'Downloading parks, parking, trees, and worship sites';
+      onStatus('Adding neighborhood details', 'Looking for parks, tree locations, parking areas, and churches…');
+      const featureQuery = '[out:json][timeout:20];(' +
+        'way(around:1100,' + lat + ',' + lon + ')["amenity"~"^(parking|place_of_worship)$"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["amenity"~"^(parking|place_of_worship)$"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["leisure"~"^(park|garden)$"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["leisure"~"^(park|garden)$"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["landuse"~"^(forest|grass|meadow|village_green|recreation_ground)$"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["landuse"~"^(forest|grass|meadow|village_green|recreation_ground)$"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["natural"~"^(wood|tree_row)$"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["natural"="wood"];' +
+        'node(around:1100,' + lat + ',' + lon + ')["natural"="tree"];' +
+        'node(around:1100,' + lat + ',' + lon + ')["amenity"="place_of_worship"];' +
+        ');out geom 1800;';
+      surfaceFeatures = await this.fetchWays(featureQuery, lat, lon, onStatus, 'features', 2, false);
+    } catch (error) {
+      console.warn('Neighborhood features unavailable; continuing without parks, parking, and mapped trees:', error);
+    }
+
+    let terrain = null;
+    try {
+      this.loadPhase = 'Downloading elevation samples';
+      onStatus('Sampling real terrain', 'Downloading elevation samples for the surrounding landscape…');
+      terrain = await this.fetchTerrain(lat, lon);
+    } catch (error) {
+      console.warn('Terrain elevation unavailable; using a flat fallback:', error);
+      onStatus('Finishing the landscape', 'Elevation data was unavailable, so this area will use level ground.');
+    }
+
+    this.loadPhase = 'Building road geometry';
+    this.clear();
+    this.origin = { lat, lon };
+    this.label = place.display_name || displayName;
+    this.roadSegments = [];
+    this.roadCount = roads.length;
+    this.buildingCount = 0;
+    this.treeCount = 0;
+    this.parkingCount = 0;
+    this.parkCount = 0;
+    this.churchCount = 0;
+    this.buildingFootprints = [];
+    this.residentialYards = [];
+    this.parkingPolygons = [];
+
+    this.addRoads(roads);
+    if (buildings.length) {
+      this.loadPhase = 'Building building geometry';
+      this.addBuildings(buildings);
+    }
+    this.loadPhase = 'Drawing parks and parking lots';
+    this.addWorldSurfaces(surfaceFeatures, terrain);
+    this.loadPhase = 'Placing trees clear of roads and parking';
+    this.addTrees(surfaceFeatures, terrain);
+    this.loadPhase = 'Building terrain collider';
+    this.addGround(terrain);
+    this.loadPhase = 'Finding a safe spawn point';
+    const spawn = this.findSpawn();
+    this.loadPhase = 'Ready';
+
+    return {
+      name: this.label,
+      roads: this.roadCount,
+      buildings: this.buildingCount,
+      trees: this.treeCount,
+      parkingLots: this.parkingCount,
+      parks: this.parkCount,
+      churches: this.churchCount,
+      terrain: Boolean(terrain),
+      spawn
+    };
+  }
+
+  async fetchTerrain(lat, lon) {
+    const cacheKey = lat.toFixed(3) + ',' + lon.toFixed(3);
+    if (this.terrainCache.has(cacheKey)) return this.terrainCache.get(cacheKey);
+
+    // Open Topo Data's public endpoint accepts up to 100 locations per request.
+    // A 9x9 SRTM sample grid keeps this to one request per world load.
+    const gridSize = 9;
+    const radius = 1100;
+    const locations = [];
+    for (let row = 0; row < gridSize; row++) {
+      for (let column = 0; column < gridSize; column++) {
+        const x = -radius + (column / (gridSize - 1)) * radius * 2;
+        const z = -radius + (row / (gridSize - 1)) * radius * 2;
+        const sampleLat = lat - z / 111320;
+        const sampleLon = lon + x / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+        locations.push(sampleLat.toFixed(6) + ',' + sampleLon.toFixed(6));
+      }
+    }
+
+    const waitMs = Math.max(0, 1100 - (Date.now() - this.lastTerrainRequestAt));
+    if (waitMs) await new Promise(resolve => setTimeout(resolve, waitMs));
+    this.lastTerrainRequestAt = Date.now();
+
+    const response = await fetch('https://api.opentopodata.org/v1/srtm90m', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'Accept': 'application/json' },
+      body: 'locations=' + encodeURIComponent(locations.join('|')) + '&interpolation=cubic',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error('Elevation service returned HTTP ' + response.status);
+    const json = await response.json();
+    if (json.status !== 'OK' || !Array.isArray(json.results) || json.results.length !== gridSize * gridSize) {
+      throw new Error('Elevation service returned incomplete terrain samples');
+    }
+    const elevations = json.results.map(result => result.elevation === null || result.elevation === undefined ? NaN : Number(result.elevation));
+    if (elevations.some(value => !Number.isFinite(value))) throw new Error('Terrain data contains missing elevation samples');
+
+    const terrain = {
+      gridSize,
+      radius,
+      elevations,
+      baseElevation: elevations[Math.floor(gridSize / 2) * gridSize + Math.floor(gridSize / 2)]
+    };
+    this.terrainCache.set(cacheKey, terrain);
+    return terrain;
+  }
+
+  async findPlace(query) {
+    const key = String(query || '').trim().toLowerCase();
+    if (!key) throw new Error('Enter a city, school, or street address to load.');
+    if (this.placeCache.has(key)) {
+      const cached = this.placeCache.get(key);
+      if (isValidGeoPoint(cached)) return cached;
+      this.placeCache.delete(key);
+    }
+
+    // Photon is a browser-friendly OSM geocoder. Keep Nominatim as a fallback.
+    try {
+      const url = 'https://photon.komoot.io/api/?limit=1&q=' + encodeURIComponent(query);
+      const response = await fetch(url, { headers: { 'Accept': 'application/json' }, signal: AbortSignal.timeout(12000) });
+      if (!response.ok) throw new Error('Photon returned HTTP ' + response.status);
+      const json = await response.json();
+      const feature = Array.isArray(json?.features)
+        ? json.features.find(item => item && item.geometry && Array.isArray(item.geometry.coordinates))
+        : null;
+      const coordinates = feature?.geometry?.coordinates;
+      if (Array.isArray(coordinates) && coordinates.length >= 2 &&
+        coordinates[0] !== null && coordinates[0] !== undefined &&
+        coordinates[1] !== null && coordinates[1] !== undefined &&
+        Number.isFinite(Number(coordinates[0])) && Number.isFinite(Number(coordinates[1])) &&
+        Number(coordinates[1]) >= -90 && Number(coordinates[1]) <= 90 &&
+        Number(coordinates[0]) >= -180 && Number(coordinates[0]) <= 180) {
+        const p = feature.properties && typeof feature.properties === 'object' ? feature.properties : {};
+        const display = [p.name, p.city || p.locality || p.county, p.state, p.country]
+          .filter((value, index, values) => value && values.indexOf(value) === index).join(', ');
+        const place = { lon: String(coordinates[0]), lat: String(coordinates[1]), display_name: display || query };
+        this.placeCache.set(key, place);
+        return place;
+      }
+    } catch (error) {
+      console.warn('Photon lookup failed; trying Nominatim:', error);
+    }
+
+    // Nominatim is only queried after an explicit form submission, never as autocomplete.
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=' + encodeURIComponent(query);
+    const response = await fetch(url, { headers: { 'Accept': 'application/json', 'Accept-Language': 'en' }, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error('Place search services failed (HTTP ' + response.status + ').');
+    const data = await response.json();
+    if (!Array.isArray(data)) throw new Error('The place search returned an unexpected response.');
+    const place = data.find(entry => isValidGeoPoint(entry));
+    if (!place) throw new Error('No matching place with valid coordinates was found. Try adding a state or country.');
+    this.placeCache.set(key, place);
+    return place;
+  }
+
+  getOverpassEndpoints(lat, lon) {
+    const endpoints = [];
+    const inVirginia = lat >= 36.4 && lat <= 39.5 && lon >= -83.8 && lon <= -75.0;
+
+    // Prefer a regional database. The North American service explicitly supports browser CORS.
+    if (lon >= 110 && lat < -10) endpoints.push('https://ovp.dresel.systems/api-oc/interpreter');
+    else if (lon < -30 && lat >= 15) endpoints.push('https://ovp.dresel.systems/api-na/interpreter');
+    else if (lon < -30 && lat < 15 && lat >= -5) endpoints.push('https://ovp.dresel.systems/api-ca/interpreter');
+    else if (lon < -30 && lat < -5) endpoints.push('https://ovp.dresel.systems/api-sa/interpreter');
+    else if (lon >= -30 && lon <= 60 && lat >= 34) endpoints.push('https://ovp.dresel.systems/api/interpreter');
+    else if (lon >= -25 && lon <= 60 && lat < 34 && lat > -40) endpoints.push('https://ovp.dresel.systems/api-af/interpreter');
+    else if (lon > 60 && lon < 180) endpoints.push('https://ovp.dresel.systems/api-as/interpreter');
+
+    // Prefer global public services with published support for application use.
+    // Private.coffee is a high-capacity global instance; VK Maps is another public fallback.
+    endpoints.push(
+      'https://overpass.private.coffee/api/interpreter',
+      'https://maps.vk.com/osm/tools/overpass/api/'
+    );
+
+    // MapRVA is a final, Virginia-only fallback rather than an early dependency.
+    if (inVirginia) endpoints.push('https://overpass.maprva.org/api/interpreter');
+    return [...new Set(endpoints)];
+  }
+
+  async fetchWays(query, lat, lon, onStatus = () => {}, dataKind = 'map data', maxAttempts = 4, requireResults = false) {
+    let endpoints = this.getOverpassEndpoints(lat, lon);
+    // Reuse a responsive provider for the optional buildings request.
+    if (this.lastWorkingEndpoint) {
+      endpoints = [this.lastWorkingEndpoint, ...endpoints.filter(endpoint => endpoint !== this.lastWorkingEndpoint)];
+    }
+    endpoints = endpoints.slice(0, maxAttempts);
+    const failures = [];
+
+    for (let index = 0; index < endpoints.length; index++) {
+      const endpoint = endpoints[index];
+      const host = new URL(endpoint).host;
+      onStatus('Loading ' + dataKind + ' (' + (index + 1) + '/' + endpoints.length + ')',
+        'Connecting to ' + host + '…');
+
+      try {
+        // Keep the client timeout longer than the Overpass QL timeout above.
+        // The previous 12-second browser abort could cancel a valid query before
+        // the server's own 18-second limit was reached.
+        const requestTimeout = dataKind === 'roads' ? 30000 : 22000;
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'Accept': 'application/json'
+          },
+          body: 'data=' + encodeURIComponent(query),
+          credentials: 'omit',
+          signal: AbortSignal.timeout(requestTimeout)
+        });
+
+        const body = await response.text();
+        if (!response.ok) {
+          throw new Error('HTTP ' + response.status + (response.status === 429 ? ' (rate limited)' : ''));
+        }
+
+        // Some overloaded Overpass hosts return an HTML/XML error document with HTTP 200.
+        // Detect it explicitly instead of exposing a confusing JSON parser error.
+        const trimmed = body.trim();
+        if (!trimmed || trimmed[0] === '<' || trimmed[0] !== '{') {
+          throw new Error('server returned HTML/XML instead of JSON');
+        }
+
+        let json;
+        try {
+          json = JSON.parse(trimmed);
+        } catch (error) {
+          throw new Error('server returned malformed JSON');
+        }
+        if (!Array.isArray(json.elements)) throw new Error('server response had no map elements array');
+        const ways = json.elements.filter(element =>
+          element && element.type === 'way' && element.tags && Array.isArray(element.geometry)
+        ).map(element => ({
+          ...element,
+          geometry: cleanGeoPoints(element.geometry)
+        })).filter(element => element.geometry.length >= 2);
+        const relations = (dataKind === 'buildings' || dataKind === 'features') ? json.elements.filter(element => {
+          if (!element || element.type !== 'relation' || !element.tags || !Array.isArray(element.members)) return false;
+          const tags = element.tags;
+          if (dataKind === 'buildings') return Boolean(tags.building ||
+            /^(school|college|university|place_of_worship)$/.test(tags.amenity || '') ||
+            tags.amenity === 'place_of_worship' || tags.landuse === 'education');
+          return Boolean(tags.amenity === 'parking' || tags.amenity === 'place_of_worship' ||
+            /^(park|garden)$/.test(tags.leisure || '') ||
+            /^(forest|grass|meadow|village_green|recreation_ground)$/.test(tags.landuse || '') ||
+            tags.natural === 'wood');
+        }) : [];
+        const schoolNodes = dataKind === 'buildings' ? json.elements.filter(element =>
+          element && element.type === 'node' && element.tags &&
+          /^(school|college|university|place_of_worship)$/.test(element.tags.amenity || '') &&
+          isValidGeoPoint(element)
+        ) : [];
+        const neighborhoodNodes = dataKind === 'features' ? json.elements.filter(element =>
+          element && element.type === 'node' && element.tags && isValidGeoPoint(element) &&
+          (element.tags.natural === 'tree' || element.tags.amenity === 'place_of_worship')
+        ) : [];
+        const features = ways.slice();
+        features.push(...neighborhoodNodes);
+        for (const node of schoolNodes) {
+          // Some schools are mapped only as a named point rather than a building outline.
+          // Give the point a small ground marker so it is still represented in the world.
+          const halfLat = 13 / 111320;
+          const halfLon = 13 / (111320 * Math.max(0.2, Math.cos(node.lat * Math.PI / 180)));
+          features.push({
+            type: 'way', id: String(node.id) + '-school-point', tags: node.tags, sourceNode: node.id,
+            geometry: [
+              { lat: node.lat - halfLat, lon: node.lon - halfLon },
+              { lat: node.lat - halfLat, lon: node.lon + halfLon },
+              { lat: node.lat + halfLat, lon: node.lon + halfLon },
+              { lat: node.lat + halfLat, lon: node.lon - halfLon },
+              { lat: node.lat - halfLat, lon: node.lon - halfLon }
+            ]
+          });
+        }
+        for (const relation of relations) {
+          const rings = stitchOuterRings(relation);
+          rings.forEach((geometry, ringIndex) => {
+            features.push({
+              type: 'way',
+              id: String(relation.id) + '-outer-' + ringIndex,
+              tags: relation.tags,
+              geometry,
+              sourceRelation: relation.id
+            });
+          });
+        }
+        if (requireResults && features.length === 0) {
+          throw new Error('server returned no map features for this region; trying another provider');
+        }
+        this.lastWorkingEndpoint = endpoint;
+        return features;
+      } catch (error) {
+        const reason = error && error.message ? error.message : String(error);
+        failures.push(host + ': ' + reason);
+        console.warn('OpenStreetMap data endpoint failed:', endpoint, error);
+        // Do not retry a server after a rate-limit response; move to a different provider.
+      }
+    }
+
+    throw new Error('Could not download ' + dataKind + '. Tried ' + endpoints.length +
+      ' OpenStreetMap data servers: ' + failures.join(' · '));
+  }
+
+  clear() {
+    for (const body of this.staticBodies) this.physics.removeRigidBody(body);
+    this.staticBodies = [];
+    this.group.traverse(object => {
+      if (object.geometry) object.geometry.dispose();
+      if (object.material) {
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach(material => {
+          if (material.map) material.map.dispose();
+          material.dispose();
+        });
+      }
+    });
+    this.scene.remove(this.group);
+    this.group = new THREE.Group();
+    this.scene.add(this.group);
+  }
+
+  addFixedBody() {
+    const body = this.physics.createRigidBody(this.RAPIER.RigidBodyDesc.fixed());
+    this.staticBodies.push(body);
+    return body;
+  }
+
+  addGround(terrain = null) {
+    if (!terrain) {
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(3200, 3200),
+        new THREE.MeshStandardMaterial({ color: 0x698568, roughness: 1 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -0.22;
+      this.group.add(ground);
+
+      const body = this.addFixedBody();
+      this.physics.createCollider(
+        this.RAPIER.ColliderDesc.cuboid(1600, 0.22, 1600).setTranslation(0, -0.25, 0).setFriction(1),
+        body
+      );
+      return;
+    }
+
+    const divisions = 32;
+    const size = terrain.radius * 2;
+    const positions = [];
+    const colors = [];
+    const indices = [];
+    for (let row = 0; row <= divisions; row++) {
+      const z = -terrain.radius + (row / divisions) * size;
+      for (let column = 0; column <= divisions; column++) {
+        const x = -terrain.radius + (column / divisions) * size;
+        const nearestRoad = distanceToRoads(x, z, this.roadSegments);
+        const t = THREE.MathUtils.clamp((nearestRoad - 9) / 34, 0, 1);
+        const blend = t * t * (3 - 2 * t);
+        const elevation = THREE.MathUtils.clamp(interpolateTerrain(terrain, x, z), -75, 75);
+        const y = -0.045 + elevation * blend;
+        positions.push(x, y, z);
+
+        const slopeTint = THREE.MathUtils.clamp(Math.abs(elevation) / 75, 0, 1);
+        colors.push(0.30 - slopeTint * 0.035, 0.43 - slopeTint * 0.055, 0.25 - slopeTint * 0.045);
+      }
+    }
+    for (let row = 0; row < divisions; row++) {
+      for (let column = 0; column < divisions; column++) {
+        const a = row * (divisions + 1) + column;
+        const b = a + 1;
+        const c = a + divisions + 1;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const ground = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 1, side: THREE.DoubleSide
+    }));
+    this.group.add(ground);
+
+    // A matching trimesh collider lets the car drive over the sampled terrain.
+    const body = this.addFixedBody();
+    this.physics.createCollider(
+      this.RAPIER.ColliderDesc.trimesh(new Float32Array(positions), new Uint32Array(indices)).setFriction(1),
+      body
+    );
+  }
+
+  addRoads(ways) {
+    if (!isValidGeoPoint(this.origin)) {
+      throw new Error('Road construction stopped because the city origin was missing or invalid.');
+    }
+    const positions = [];
+    const colors = [];
+    const indices = [];
+    const markingPositions = [];
+    const colliderBody = this.addFixedBody();
+    let vertex = 0;
+    let segmentTotal = 0;
+
+    for (const way of ways) {
+      if (segmentTotal >= 3200) break;
+      const validGeometry = cleanGeoPoints(way?.geometry);
+      if (validGeometry.length < 2) continue;
+      const points = validGeometry.map(point => localPoint(Number(point.lat), Number(point.lon), this.origin));
+      const width = ROAD_WIDTH[way.tags.highway] || 6;
+      for (let i = 0; i < points.length - 1; i++) {
+        const a = points[i], b = points[i + 1];
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const length = Math.hypot(dx, dz);
+        if (length < 1.2 || length > 350) continue;
+        const nx = -dz / length * width / 2;
+        const nz = dx / length * width / 2;
+        positions.push(
+          a.x + nx, 0.018, a.z + nz,
+          a.x - nx, 0.018, a.z - nz,
+          b.x - nx, 0.018, b.z - nz,
+          b.x + nx, 0.018, b.z + nz
+        );
+        const color = ['motorway', 'trunk'].includes(way.tags.highway) ? [0.25, 0.28, 0.31]
+          : ['primary', 'secondary'].includes(way.tags.highway) ? [0.23, 0.25, 0.27]
+          : [0.20, 0.22, 0.24];
+        for (let k = 0; k < 4; k++) colors.push(...color);
+        indices.push(vertex, vertex + 2, vertex + 1, vertex, vertex + 3, vertex + 2);
+        vertex += 4;
+
+        const yaw = Math.atan2(dx, dz);
+        const rotation = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
+        const collider = this.RAPIER.ColliderDesc.cuboid(width / 2, 0.025, length / 2 + 0.18)
+          .setTranslation((a.x + b.x) / 2, -0.007, (a.z + b.z) / 2)
+          .setRotation(rotation)
+          .setFriction(1.15)
+          .setRestitution(0.02);
+        this.physics.createCollider(collider, colliderBody);
+
+        this.roadSegments.push({ a, b, width });
+        segmentTotal++;
+        if (['motorway', 'trunk', 'primary', 'secondary'].includes(way.tags.highway)) {
+          const dashLength = 5.5, gap = 7;
+          for (let d = 3; d < length - 2; d += dashLength + gap) {
+            const end = Math.min(length - 1, d + dashLength);
+            const ux = dx / length, uz = dz / length;
+            const px = -uz * 0.055, pz = ux * 0.055;
+            const sx = a.x + ux * d, sz = a.z + uz * d;
+            const ex = a.x + ux * end, ez = a.z + uz * end;
+            markingPositions.push(sx, 0.04, sz, ex, 0.04, ez);
+          }
+        }
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const roadMesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.95, side: THREE.DoubleSide
+    }));
+    this.group.add(roadMesh);
+
+    const markingGeometry = new THREE.BufferGeometry();
+    markingGeometry.setAttribute('position', new THREE.Float32BufferAttribute(markingPositions, 3));
+    this.group.add(new THREE.LineSegments(markingGeometry, new THREE.LineBasicMaterial({ color: 0xd2cdb0 })));
+  }
+
+
+  addBuildings(ways) {
+    if (!isValidGeoPoint(this.origin)) throw new Error('Building construction stopped because the city origin was missing or invalid.');
+    const colliderBody = this.addFixedBody();
+    const officeMaterials = [0xc5c1b7, 0xb7c2c8, 0xc9b79e, 0x969f9c, 0xd0cfc7, 0xaab3bd]
+      .map(color => new THREE.MeshStandardMaterial({ color, roughness: 0.9 }));
+    const homeMaterials = [0xd8d0bd, 0xc9c2b4, 0xd1c5a8, 0xb8c7be, 0xc4ced0, 0xe0d7c8]
+      .map(color => new THREE.MeshStandardMaterial({ color, roughness: 0.94 }));
+    const roofMaterials = [0x494b50, 0x5b3f38, 0x6b5142, 0x393d43, 0x765044, 0x55575a]
+      .map(color => new THREE.MeshStandardMaterial({ color, roughness: 0.96, side: THREE.DoubleSide }));
+    const windowPositions = [], windowIndices = [];
+    const windowMaterial = new THREE.MeshStandardMaterial({
+      color: 0x263d50, metalness: 0.18, roughness: 0.3,
+      emissive: 0x111d27, emissiveIntensity: 0.12, side: THREE.DoubleSide
+    });
+    const churchMaterial = new THREE.MeshStandardMaterial({ color: 0xd7d0bd, roughness: 0.95 });
+    const crossMaterial = new THREE.MeshStandardMaterial({ color: 0xe4ddca, roughness: 0.85 });
+    let built = 0;
+
+    for (const way of ways) {
+      if (built >= 850 || !Array.isArray(way.geometry) || way.geometry.length < 4) continue;
+      const valid = cleanGeoPoints(way.geometry);
+      if (valid.length < 4) continue;
+      const points = valid.map(p => localPoint(Number(p.lat), Number(p.lon), this.origin));
+      const cleaned = [];
+      for (const point of points) {
+        const previous = cleaned[cleaned.length - 1];
+        if (!previous || Math.hypot(point.x - previous.x, point.z - previous.z) > 0.65) cleaned.push(point);
+      }
+      if (cleaned.length < 4 || Math.hypot(cleaned[0].x - cleaned[cleaned.length - 1].x,
+        cleaned[0].z - cleaned[cleaned.length - 1].z) > 1.5) continue;
+      const xs = cleaned.map(p => p.x), zs = cleaned.map(p => p.z);
+      const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+      const width = maxX - minX, depth = maxZ - minZ;
+      const tags = way.tags || {};
+      const isResidential = isResidentialBuilding(tags);
+      const isChurch = isChurchBuilding(tags);
+      const isCampus = /^(school|college|university|place_of_worship)$/.test(tags.amenity || '') || tags.landuse === 'education';
+      if (tags.amenity === 'place_of_worship' && !tags.building && (width > 45 || depth > 45)) continue;
+      const maxDimension = isCampus ? 650 : 240;
+      if (width < 2 || depth < 2 || width > maxDimension || depth > maxDimension) continue;
+
+      const shape = new THREE.Shape();
+      shape.moveTo(cleaned[0].x, -cleaned[0].z);
+      for (let i = 1; i < cleaned.length; i++) shape.lineTo(cleaned[i].x, -cleaned[i].z);
+      shape.closePath();
+
+      if (isCampus && !tags.building) {
+        const campusGeometry = new THREE.ShapeGeometry(shape);
+        campusGeometry.rotateX(-Math.PI / 2);
+        this.group.add(new THREE.Mesh(campusGeometry,
+          new THREE.MeshStandardMaterial({ color: 0x587b4c, roughness: 1, side: THREE.DoubleSide })));
+        if (tags.name && typeof document !== 'undefined') {
+          const canvas = document.createElement('canvas');
+          canvas.width = 512; canvas.height = 128;
+          const context = canvas.getContext('2d');
+          if (context) {
+            context.fillStyle = 'rgba(15, 28, 20, 0.82)';
+            context.beginPath(); context.roundRect(8, 8, 496, 112, 18); context.fill();
+            context.font = 'bold 42px system-ui, sans-serif';
+            context.textAlign = 'center'; context.textBaseline = 'middle'; context.fillStyle = '#f3f8ee';
+            context.fillText(String(tags.name).slice(0, 28), 256, 64, 460);
+            const texture = new THREE.CanvasTexture(canvas);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
+            sprite.position.set((minX + maxX) / 2, 0.35, (minZ + maxZ) / 2);
+            sprite.scale.set(Math.min(44, Math.max(18, width * 0.55)), Math.min(11, Math.max(4, depth * 0.14)), 1);
+            this.group.add(sprite);
+          }
+        }
+        built++;
+        continue;
+      }
+
+      const seed = Math.abs(Number.parseInt(String(way.id), 10) || built);
+      const mappedHeight = buildingHeight(tags, way.id);
+      const levelTag = parseFloat(tags['building:levels'] || '');
+      const floors = Number.isFinite(levelTag) && levelTag > 0 ? Math.max(1, Math.min(3, Math.round(levelTag))) : 1;
+      const wallHeight = isResidential ? (floors === 1 ? 3.35 : 2.95 * floors + 0.25)
+        : isChurch ? Math.max(7.2, mappedHeight - 2.7) : mappedHeight;
+      const roofRise = isResidential ? 1.35 + (floors > 1 ? 0.2 : 0) : isChurch ? 2.65 : 0;
+      const totalHeight = wallHeight + roofRise;
+      let geometry;
+      try {
+        geometry = new THREE.ExtrudeGeometry(shape, { depth: wallHeight, bevelEnabled: false, curveSegments: 1 });
+        geometry.rotateX(-Math.PI / 2);
+      } catch (error) {
+        console.warn('Skipping malformed building footprint:', error);
+        continue;
+      }
+
+      const wallColor = tags['building:colour'] || tags['building:color'] || tags.colour;
+      const roofColor = tags['roof:colour'] || tags['roof:color'];
+      let wallMaterial = isChurch ? churchMaterial : isResidential ? homeMaterials[seed % homeMaterials.length] : officeMaterials[seed % officeMaterials.length];
+      if (wallColor) {
+        try { wallMaterial = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.9 }); }
+        catch (error) { console.warn('Ignoring unsupported building colour:', wallColor); }
+      }
+      this.group.add(new THREE.Mesh(geometry, wallMaterial));
+
+      if (isResidential || isChurch) {
+        let roofMaterial = roofMaterials[seed % roofMaterials.length];
+        if (roofColor) {
+          try { roofMaterial = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.96, side: THREE.DoubleSide }); }
+          catch (error) { console.warn('Ignoring unsupported roof colour:', roofColor); }
+        }
+        this.group.add(new THREE.Mesh(makeGableRoofGeometry(minX, maxX, minZ, maxZ, wallHeight, roofRise), roofMaterial));
+      } else if (roofColor) {
+        try {
+          const roofGeometry = new THREE.ShapeGeometry(shape);
+          roofGeometry.rotateX(-Math.PI / 2);
+          const roof = new THREE.Mesh(roofGeometry, new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.96, side: THREE.DoubleSide }));
+          roof.position.y = totalHeight + 0.025;
+          this.group.add(roof);
+        } catch (error) {
+          console.warn('Ignoring unsupported roof colour:', roofColor);
+        }
+      }
+
+      if (isChurch) {
+        const towerX = minX + width * 0.22, towerZ = minZ + depth * 0.22;
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(3.0, 4.4, 3.0), churchMaterial);
+        tower.position.set(towerX, wallHeight + 1.85, towerZ);
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(2.15, 3.8, 4), roofMaterials[(seed + 1) % roofMaterials.length]);
+        spire.position.set(towerX, wallHeight + 5.8, towerZ);
+        this.group.add(tower, spire);
+        if (!tags.religion || tags.religion === 'christian') {
+          const vertical = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.7, 0.22), crossMaterial);
+          vertical.position.set(towerX, wallHeight + 8.2, towerZ);
+          const horizontal = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 0.22), crossMaterial);
+          horizontal.position.set(towerX, wallHeight + 8.25, towerZ);
+          this.group.add(vertical, horizontal);
+        }
+        this.churchCount++;
+      }
+
+      const footprint = cleaned.slice(0, -1);
+      this.buildingFootprints.push(footprint);
+      if (isResidential) this.residentialYards.push({
+        points: footprint, minX, maxX, minZ, maxZ,
+        centerX: (minX + maxX) / 2, centerZ: (minZ + maxZ) / 2, id: way.id
+      });
+
+      let area = 0;
+      for (let i = 0; i < cleaned.length - 1; i++) area += cleaned[i].x * cleaned[i + 1].z - cleaned[i + 1].x * cleaned[i].z;
+      const outwardSign = area >= 0 ? 1 : -1;
+      const windowRows = isResidential ? Math.min(2, floors)
+        : Math.max(1, Math.min(24, Number.isFinite(levelTag) && levelTag > 0 ? Math.round(levelTag) : Math.floor(wallHeight / 3.2)));
+      for (let i = 0; i < cleaned.length - 1; i++) {
+        const a = cleaned[i], b = cleaned[i + 1];
+        const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
+        if (length < 5 || isChurch) continue;
+        const ux = dx / length, uz = dz / length;
+        const nx = dz / length * outwardSign, nz = -dx / length * outwardSign;
+        const spacing = isResidential ? 5.2 : 2.65;
+        const columns = Math.min(24, Math.max(1, Math.floor(length / spacing)));
+        const windowWidth = Math.min(isResidential ? 0.95 : 1.15, (length / (columns + 1)) * (isResidential ? 0.42 : 0.55));
+        for (let row = 0; row < windowRows; row++) {
+          const y = 0.95 + row * 3.05, windowHeight = isResidential ? 0.88 : 1.15;
+          if (y + windowHeight > wallHeight - 0.25) break;
+          for (let column = 0; column < columns; column++) {
+            if (windowPositions.length / 12 >= 24000) break;
+            const t = (column + 1) / (columns + 1);
+            const cx = a.x + dx * t + nx * 0.035, cz = a.z + dz * t + nz * 0.035;
+            const leftX = cx - ux * windowWidth / 2, leftZ = cz - uz * windowWidth / 2;
+            const rightX = cx + ux * windowWidth / 2, rightZ = cz + uz * windowWidth / 2;
+            const vertex = windowPositions.length / 3;
+            windowPositions.push(leftX, y, leftZ, rightX, y, rightZ, rightX, y + windowHeight, rightZ, leftX, y + windowHeight, leftZ);
+            windowIndices.push(vertex, vertex + 1, vertex + 2, vertex, vertex + 2, vertex + 3);
+          }
+        }
+      }
+
+      if (width < 120 && depth < 120) {
+        const collider = this.RAPIER.ColliderDesc.cuboid(width / 2, totalHeight / 2, depth / 2)
+          .setTranslation((minX + maxX) / 2, totalHeight / 2, (minZ + maxZ) / 2)
+          .setFriction(0.8);
+        this.physics.createCollider(collider, colliderBody);
+      }
+      built++;
+    }
+
+    if (windowPositions.length) {
+      const windowGeometry = new THREE.BufferGeometry();
+      windowGeometry.setAttribute('position', new THREE.Float32BufferAttribute(windowPositions, 3));
+      windowGeometry.setIndex(windowIndices);
+      windowGeometry.computeVertexNormals();
+      this.group.add(new THREE.Mesh(windowGeometry, windowMaterial));
+    }
+    this.buildingCount = built;
+  }
+
+  addWorldSurfaces(features, terrain = null) {
+    this.parkingPolygons = [];
+    const materials = {
+      park: new THREE.MeshStandardMaterial({ color: 0x587d4f, roughness: 1, side: THREE.DoubleSide }),
+      garden: new THREE.MeshStandardMaterial({ color: 0x66865a, roughness: 1, side: THREE.DoubleSide }),
+      woodland: new THREE.MeshStandardMaterial({ color: 0x3e6844, roughness: 1, side: THREE.DoubleSide }),
+      parking: new THREE.MeshStandardMaterial({ color: 0x45494c, roughness: 0.98, side: THREE.DoubleSide })
+    };
+    const marks = [];
+    for (const feature of features || []) {
+      if (feature?.type === 'node') {
+        if (feature.tags?.amenity === 'place_of_worship') this.addWorshipMarker(feature, terrain);
+        continue;
+      }
+      const tags = feature?.tags || {};
+      const valid = cleanGeoPoints(feature?.geometry);
+      if (valid.length < 4) continue;
+      const points = valid.map(p => localPoint(Number(p.lat), Number(p.lon), this.origin));
+      const polygon = points.slice(0, -1);
+      if (polygon.length < 3) continue;
+      const xs = polygon.map(p => p.x), zs = polygon.map(p => p.z);
+      const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+      const width = maxX - minX, depth = maxZ - minZ;
+      if (width < 2 || depth < 2 || width > 1800 || depth > 1800) continue;
+      const isParking = tags.amenity === 'parking' || tags.parking === 'surface';
+      const isWoodland = tags.natural === 'wood' || tags.landuse === 'forest';
+      const isPark = /^(park|garden)$/.test(tags.leisure || '') ||
+        /^(grass|meadow|village_green|recreation_ground)$/.test(tags.landuse || '');
+      if (!isParking && !isWoodland && !isPark) continue;
+      if (isParking) {
+        this.parkingPolygons.push(polygon);
+        this.parkingCount++;
+      } else this.parkCount++;
+
+      const shape = new THREE.Shape();
+      shape.moveTo(polygon[0].x, -polygon[0].z);
+      for (let i = 1; i < polygon.length; i++) shape.lineTo(polygon[i].x, -polygon[i].z);
+      shape.closePath();
+      const geometry = new THREE.ShapeGeometry(shape);
+      const attribute = geometry.getAttribute('position');
+      const offset = isParking ? 0.008 : 0.003;
+      for (let i = 0; i < attribute.count; i++) {
+        const x = attribute.getX(i), z = -attribute.getY(i);
+        attribute.setXYZ(i, x, groundHeightAt(terrain, this.roadSegments, x, z) + offset, z);
+      }
+      attribute.needsUpdate = true;
+      geometry.computeVertexNormals();
+      const material = isParking ? materials.parking : isWoodland ? materials.woodland
+        : tags.leisure === 'garden' ? materials.garden : materials.park;
+      this.group.add(new THREE.Mesh(geometry, material));
+
+      if (isParking) {
+        const alongX = width >= depth;
+        const minAxis = alongX ? minX : minZ, maxAxis = alongX ? maxX : maxZ;
+        for (let cursor = minAxis + 1.8; cursor < maxAxis - 1.2; cursor += 2.5) {
+          const a = alongX ? { x: cursor, z: minZ + 0.7 } : { x: minX + 0.7, z: cursor };
+          const b = alongX ? { x: cursor, z: maxZ - 0.7 } : { x: maxX - 0.7, z: cursor };
+          const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+          if (pointInPolygon(a.x, a.z, polygon) && pointInPolygon(b.x, b.z, polygon) && pointInPolygon(mid.x, mid.z, polygon)) {
+            marks.push(a.x, groundHeightAt(terrain, this.roadSegments, a.x, a.z) + 0.055, a.z,
+              b.x, groundHeightAt(terrain, this.roadSegments, b.x, b.z) + 0.055, b.z);
+          }
+        }
+      }
+    }
+    if (marks.length) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(marks, 3));
+      this.group.add(new THREE.LineSegments(geometry,
+        new THREE.LineBasicMaterial({ color: 0xe3dfc9, transparent: true, opacity: 0.82 })));
+    }
+  }
+
+  addWorshipMarker(feature, terrain = null) {
+    if (!isValidGeoPoint(feature)) return;
+    const point = localPoint(Number(feature.lat), Number(feature.lon), this.origin);
+    if (distanceToRoadEdge(point.x, point.z, this.roadSegments) < 2.5) return;
+    const y = groundHeightAt(terrain, this.roadSegments, point.x, point.z);
+    const stone = new THREE.MeshStandardMaterial({ color: 0xd8d0bd, roughness: 0.85 });
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.3, 0.75), stone);
+    post.position.set(point.x, y + 1.15, point.z);
+    const vertical = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.35, 0.18), stone);
+    vertical.position.set(point.x, y + 2.75, point.z);
+    const horizontal = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.18, 0.18), stone);
+    horizontal.position.set(point.x, y + 2.88, point.z);
+    this.group.add(post, vertical, horizontal);
+    this.churchCount++;
+  }
+
+  addTrees(features, terrain = null) {
+    const trees = [];
+    const canPlace = (x, z) => {
+      if (trees.length >= 360 || distanceToRoadEdge(x, z, this.roadSegments) < 4.2) return false;
+      for (const polygon of this.parkingPolygons) {
+        if (pointInPolygon(x, z, polygon) || distanceToPolygonEdge(x, z, polygon) < 2.8) return false;
+      }
+      for (const polygon of this.buildingFootprints) {
+        if (pointInPolygon(x, z, polygon) || distanceToPolygonEdge(x, z, polygon) < 2.2) return false;
+      }
+      return !trees.some(tree => Math.hypot(tree.x - x, tree.z - z) < 4.0);
+    };
+    const add = (x, z, seed = 0, source = 'mapped') => {
+      if (Number.isFinite(x) && Number.isFinite(z) && canPlace(x, z)) trees.push({ x, z, seed, source });
+    };
+
+    for (const feature of features || []) {
+      if (feature?.type === 'node' && feature.tags?.natural === 'tree' && isValidGeoPoint(feature)) {
+        const point = localPoint(Number(feature.lat), Number(feature.lon), this.origin);
+        add(point.x, point.z, feature.id || trees.length, 'mapped');
+      }
+    }
+    for (const feature of features || []) {
+      if (feature?.tags?.natural !== 'tree_row') continue;
+      const points = cleanGeoPoints(feature.geometry).map(p => localPoint(Number(p.lat), Number(p.lon), this.origin));
+      for (let i = 0; i < points.length - 1; i++) {
+        const a = points[i], b = points[i + 1];
+        const length = Math.hypot(b.x - a.x, b.z - a.z), steps = Math.floor(length / 8);
+        for (let step = 0; step <= steps; step++) {
+          const t = (step + 0.5) / Math.max(1, steps + 1);
+          add(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, feature.id || trees.length, 'row');
+        }
+      }
+    }
+    for (const feature of features || []) {
+      const tags = feature?.tags || {};
+      const isWood = tags.natural === 'wood' || tags.landuse === 'forest';
+      const isPark = tags.leisure === 'park' || tags.leisure === 'garden';
+      if (!isWood && !isPark) continue;
+      const polygon = cleanGeoPoints(feature.geometry).map(p => localPoint(Number(p.lat), Number(p.lon), this.origin));
+      if (polygon.length < 4) continue;
+      const boundary = polygon.slice(0, -1);
+      const minX = Math.min(...boundary.map(p => p.x)), maxX = Math.max(...boundary.map(p => p.x));
+      const minZ = Math.min(...boundary.map(p => p.z)), maxZ = Math.max(...boundary.map(p => p.z));
+      const spacing = isWood ? 16 : 24;
+      const seed = Math.abs(Number.parseInt(String(feature.id), 10) || 0);
+      let made = 0;
+      for (let x = minX + 5; x < maxX && made < 100; x += spacing) {
+        for (let z = minZ + 5; z < maxZ && made < 100; z += spacing) {
+          const jx = ((Math.sin((seed + x * 13.7 + z) * 0.17) + 1) / 2) * 5;
+          const jz = ((Math.cos((seed + z * 9.1 + x) * 0.13) + 1) / 2) * 5;
+          const px = x + jx, pz = z + jz;
+          if (pointInPolygon(px, pz, boundary)) add(px, pz, seed + made, 'woodland');
+          if (trees.length >= 360) break;
+        }
+        if (trees.length >= 360) break;
+      }
+    }
+    for (const yard of this.residentialYards) {
+      if (trees.length >= 360) break;
+      const candidates = [
+        [yard.minX - 5.5, yard.centerZ + 2], [yard.maxX + 5.5, yard.centerZ - 2],
+        [yard.centerX + 2, yard.minZ - 5.5], [yard.centerX - 2, yard.maxZ + 5.5]
+      ];
+      const seed = Math.abs(Number.parseInt(String(yard.id), 10) || trees.length);
+      let placed = 0;
+      for (let i = 0; i < candidates.length && placed < 2; i++) {
+        const before = trees.length;
+        add(candidates[i][0], candidates[i][1], seed + i, 'yard');
+        if (trees.length > before) placed++;
+      }
+    }
+    if (!trees.length) { this.treeCount = 0; return; }
+
+    const trunkGeometry = new THREE.CylinderGeometry(0.14, 0.2, 2.45, 7);
+    const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x594332, roughness: 1 });
+    const broadGeometry = new THREE.SphereGeometry(1.75, 9, 7);
+    const broadMaterial = new THREE.MeshStandardMaterial({ color: 0x477a40, roughness: 1 });
+    const pineGeometry = new THREE.ConeGeometry(1.8, 4.5, 7);
+    const pineMaterial = new THREE.MeshStandardMaterial({ color: 0x315d3b, roughness: 1 });
+    const greens = [0x477b42, 0x568849, 0x3f713c, 0x6b914c, 0x4b824b];
+    const makeBatch = (geometry, material, records) => {
+      if (!records.length) return null;
+      const mesh = new THREE.InstancedMesh(geometry, material, records.length);
+      records.forEach((record, i) => {
+        mesh.setMatrixAt(i, record.matrix);
+        mesh.setColorAt(i, new THREE.Color(record.color));
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      return mesh;
+    };
+    const trunks = [], broad = [], pines = [];
+    trees.forEach((tree, index) => {
+      const seed = Math.abs(Number.parseInt(String(tree.seed), 10) || index);
+      const scale = 0.85 + (seed % 6) * 0.075;
+      const y = groundHeightAt(terrain, this.roadSegments, tree.x, tree.z);
+      const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (seed % 6) * 0.45);
+      trunks.push({ matrix: new THREE.Matrix4().compose(new THREE.Vector3(tree.x, y + 1.225 * scale, tree.z),
+        rotation, new THREE.Vector3(scale, scale, scale)), color: 0xffffff });
+      const pine = seed % 4 === 0 || tree.source === 'row';
+      const matrix = new THREE.Matrix4().compose(new THREE.Vector3(tree.x, y + (pine ? 3.75 : 3.15) * scale, tree.z),
+        rotation, pine ? new THREE.Vector3(scale, scale, scale)
+          : new THREE.Vector3(scale * 1.15, scale * 1.18, scale * 1.08));
+      (pine ? pines : broad).push({ matrix, color: greens[seed % greens.length] });
+    });
+    const trunkMesh = makeBatch(trunkGeometry, trunkMaterial, trunks);
+    const broadMesh = makeBatch(broadGeometry, broadMaterial, broad);
+    const pineMesh = makeBatch(pineGeometry, pineMaterial, pines);
+    if (trunkMesh) this.group.add(trunkMesh);
+    if (broadMesh) this.group.add(broadMesh);
+    if (pineMesh) this.group.add(pineMesh);
+    this.treeCount = trees.length;
+  }
+
+  findSpawn() {
+    let best = null;
+    for (const segment of this.roadSegments) {
+      const candidate = distanceToSegmentOrigin(segment.a, segment.b);
+      if (!best || candidate.distance < best.distance) best = { ...candidate, width: segment.width };
+    }
+    if (!best) return { x: 0, z: 0, yaw: -Math.PI / 2 };
+    const length = Math.hypot(best.dx, best.dz) || 1;
+    const dx = best.dx / length, dz = best.dz / length;
+    // Rapier and the aligned car model both face local +X.
+    return { x: best.x, z: best.z, yaw: Math.atan2(-dz, dx) };
+  }
+}
