@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { CityWorld } from './city-world.js';
-import { PlayerCar } from './vehicle.js';
+import { CityWorld } from './city-world.js?v=0.5.2';
+import { PlayerCar } from './vehicle.js?v=0.5.2';
 
 const $ = id => document.getElementById(id);
 const canvas = $('game');
@@ -32,6 +32,17 @@ let mapMarker = null;
 let selectedMapPoint = null;
 let toastTimer = null;
 let previousTime = 0;
+
+function getCityCenter() {
+  const origin = city && city.origin;
+  if (!origin || origin.lat === null || origin.lat === undefined ||
+    origin.lon === null || origin.lon === undefined) return null;
+  const lat = Number(origin.lat);
+  const lon = Number(origin.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) ||
+    lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  return [lat, lon];
+}
 
 function setWorldStatus(title, detail) {
   $('world-title').textContent = title;
@@ -81,7 +92,7 @@ function updateHUD() {
 }
 function loadCity(query) {
   if (loading) return;
-  const name = typeof query === 'string' ? query : (query.display_name || 'selected map location');
+  const name = typeof query === 'string' ? query : ((query && query.display_name) || 'selected map location');
   loading = true;
   showLoading('Finding ' + name, 'Searching place names and loading real OpenStreetMap roads and building footprints…');
   setWorldStatus('Loading real city data', 'Connecting to OpenStreetMap…');
@@ -93,9 +104,10 @@ function loadCity(query) {
     car.reset(lastSpawn);
     $('place-name').textContent = result.name.split(',').slice(0, 3).join(',');
     $('city-query').value = result.name.split(',').slice(0, 3).join(',');
-    if (locationMap) {
-      locationMap.setView([Number(city.origin.lat), Number(city.origin.lon)], 15);
-      if (mapMarker) mapMarker.setLatLng([Number(city.origin.lat), Number(city.origin.lon)]);
+    const cityCenter = getCityCenter();
+    if (locationMap && cityCenter) {
+      locationMap.setView(cityCenter, 15);
+      if (mapMarker) mapMarker.setLatLng(cityCenter);
     }
     selectedMapPoint = null;
     $('teleport-map').disabled = true;
@@ -107,7 +119,9 @@ function loadCity(query) {
   }).catch(error => {
     console.error(error);
     setWorldStatus('MAP LOAD FAILED', error.message);
-    showError(error.message + ' Check your connection or try a more specific city search.');
+    const phase = city && city.loadPhase ? ' Load stage: ' + city.loadPhase + '.' : '';
+    showError((error && error.message ? error.message : String(error)) + phase +
+      ' Check your connection or try a more specific city search.');
   }).finally(() => { loading = false; });
 }
 
@@ -123,7 +137,7 @@ function openLocationMap() {
   try {
     if (!locationMap) {
       locationMap = L.map('location-map', { zoomControl: true, scrollWheelZoom: true, tap: true });
-      const center = city.origin ? [Number(city.origin.lat), Number(city.origin.lon)] : [37.0299, -76.3452];
+      const center = getCityCenter() || [37.0299, -76.3452];
       locationMap.setView(center, 14);
       const tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
