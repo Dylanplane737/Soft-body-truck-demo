@@ -1,20 +1,16 @@
-# Dylan Drive
+# Dylan.Earth
 
-A browser-based, real-world driving simulator prototype. The first development target is a recognizable 3D city generated from OpenStreetMap data, with a physically simulated, four-wheel car.
+A browser-based, real-world driving simulator. Version **0.3** focuses on one goal: reliably starting the 3D engine and loading a real mapped city.
 
 ## Run it
 
-This project uses native JavaScript modules and WebAssembly physics. Serve the repository over HTTP; do not open `index.html` directly as a `file://` URL.
-
-For example, from the repository folder:
+Serve the repository over HTTP; do not open `index.html` directly as a `file://` URL.
 
 ```bash
 python3 -m http.server 8000
 ```
 
-Then open [http://localhost:8000](http://localhost:8000).
-
-It also works as a static GitHub Pages site once Pages is enabled for the repository's `main` branch and root folder.
+Then open [http://localhost:8000](http://localhost:8000). The repository can also be deployed as a static GitHub Pages site from the root of the `main` branch.
 
 ## Controls
 
@@ -22,36 +18,39 @@ It also works as a static GitHub Pages site once Pages is enabled for the reposi
 - **S / Down:** reverse
 - **A / Left, D / Right:** steer
 - **Space:** brake
-- **R:** reset to the spawn road
+- **R:** reset to the mapped spawn road
 - **C:** cycle chase, hood and high cameras
 
-Search for a city or place in the top bar. The game uses Nominatim for place lookup and Overpass API for nearby OpenStreetMap roads and building footprints.
+Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.3 scope: make the game load
+
+- Rename the game and UI to Dylan.Earth.
+- Load Three.js and Rapier physics through the browser import map.
+- Show a useful error when a module fails instead of leaving an endless loading screen.
+- Keep the render loop visible while physics and map data initialize.
+- Use Photon for browser-friendly place lookup, with Nominatim as a fallback.
+- Try multiple public Overpass servers when downloading real road and building data.
+- Use a smaller map extract and cap geometry/collider counts to avoid oversized first loads.
+- Correct the Rapier vehicle-controller update sequence and exclude dynamic bodies from wheel raycasts.
+- Keep the previous loaded city available if a replacement city search fails.
+
+This is a loading/reliability update, not a feature expansion. AI traffic, pedestrians, public transportation, multiplayer, streaming beyond the initial area, detailed elevation and soft-body vehicle deformation are not part of 0.3.
 
 ## Technology
 
 - [Three.js](https://threejs.org/) for 3D rendering.
-- [Rapier](https://rapier.rs/) JavaScript/WASM physics and its raycast-wheel vehicle controller.
+- [Rapier](https://rapier.rs/) JavaScript/WebAssembly physics and its raycast-wheel vehicle controller.
 - [OpenStreetMap](https://www.openstreetmap.org/) data for real streets and building footprints.
-- Native ES modules; no bundler or build step.
+- [Photon](https://photon.komoot.io/) for place search, with [Nominatim](https://nominatim.org/) as a fallback.
+- [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) for nearby map geometry.
 
-## Current scope: 0.1 foundation
+## Map data and service limitations
 
-Included:
-- Search and load a real-world place.
-- Generate road surfaces and approximate building volumes from OSM geometry.
-- Create static physics collision surfaces for the roads and buildings.
-- Drive a 3D car with four raycast suspension wheels.
-- Chase, hood and high camera views.
-- Speedometer, gear state, reset and keyboard controls.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License (ODbL).
 
-Not included yet: AI traffic, pedestrians, public transit, terrain elevation, multiplayer, vehicle selection or full soft-body deformation. Those are later milestones.
-
-## Data and service notes
-
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). OpenStreetMap data is made available under the Open Database License (ODbL).
-
-Place lookup uses the public [Nominatim](https://nominatim.org/) service and map extracts use public [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) instances. Public endpoints have usage limits and can be busy; this prototype is not a production tile or geocoding service. Do not send rapid repeated searches.
+Public geocoding and Overpass servers are shared community services. They can be busy or rate-limited. Search only when the user submits the form; do not add Nominatim autocomplete or automated repeated requests. For a public launch with many players, Dylan.Earth will need its own appropriately configured geocoding/map-data service or a provider with a suitable usage agreement.
 
 ## Third-party licenses
 
-Three.js is MIT licensed. Rapier is dual licensed under Apache-2.0 and MIT. This project loads those libraries from public CDNs at runtime; it does not bundle or modify their source.
+Three.js is MIT licensed. Rapier is dual licensed under Apache-2.0 and MIT. The game loads both libraries from public CDNs at runtime; it does not bundle or modify their source.
