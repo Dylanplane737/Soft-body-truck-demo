@@ -521,7 +521,7 @@ export class CityWorld {
         // Keep the client timeout longer than the Overpass QL timeout above.
         // The previous 12-second browser abort could cancel a valid query before
         // the server's own 18-second limit was reached.
-        const requestTimeout = dataKind === 'roads' ? 30000 : 22000;
+        const requestTimeout = dataKind === 'roads' ? 30000 : dataKind === 'features' ? 14000 : 22000;
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -571,7 +571,7 @@ export class CityWorld {
         }) : [];
         const schoolNodes = dataKind === 'buildings' ? json.elements.filter(element =>
           element && element.type === 'node' && element.tags &&
-          /^(school|college|university|place_of_worship)$/.test(element.tags.amenity || '') &&
+          /^(school|college|university)$/.test(element.tags.amenity || '') &&
           isValidGeoPoint(element)
         ) : [];
         const neighborhoodNodes = dataKind === 'features' ? json.elements.filter(element =>
@@ -828,9 +828,14 @@ export class CityWorld {
       const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
       const width = maxX - minX, depth = maxZ - minZ;
       const tags = way.tags || {};
-      const isResidential = isResidentialBuilding(tags);
+      const buildingType = String(tags.building || '').toLowerCase();
+      const inferredResidential = (buildingType === 'yes' || !buildingType) &&
+        !tags.shop && !tags.office && !tags.amenity && !tags.industrial &&
+        width >= 4 && depth >= 4 && width <= 24 && depth <= 24 &&
+        buildingHeight(tags, way.id) <= 9.5;
+      const isResidential = isResidentialBuilding(tags) || inferredResidential;
       const isChurch = isChurchBuilding(tags);
-      const isCampus = /^(school|college|university|place_of_worship)$/.test(tags.amenity || '') || tags.landuse === 'education';
+      const isCampus = /^(school|college|university)$/.test(tags.amenity || '') || tags.landuse === 'education';
       if (tags.amenity === 'place_of_worship' && !tags.building && (width > 45 || depth > 45)) continue;
       const maxDimension = isCampus ? 650 : 240;
       if (width < 2 || depth < 2 || width > maxDimension || depth > maxDimension) continue;
