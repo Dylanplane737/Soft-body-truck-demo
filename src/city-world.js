@@ -44,14 +44,15 @@ export class CityWorld {
     this.label = '';
     this.roadCount = 0;
     this.buildingCount = 0;
+    this.placeCache = new Map();
   }
 
   async load(query, onStatus = () => {}) {
     const place = await this.findPlace(query);
-    onStatus('Downloading real streets', 'Loading OpenStreetMap road and building geometry around ' + place.display_name.split(',').slice(0, 3).join(',') + '…');
-    const elements = await this.fetchMap(Number(place.lat), Number(place.lon));
+    onStatus('Downloading real streets', 'Loading a compact OpenStreetMap extract around ' + place.display_name.split(',').slice(0, 3).join(',') + '…');
+    const elements = await this.fetchMap(Number(place.lat), Number(place.lon), onStatus);
     const roads = elements.filter(e => e.type === 'way' && e.tags && e.tags.highway && Array.isArray(e.geometry));
-    const buildings = elements.filter(e => e.type === 'way' && e.tags && e.tags.building && Array.isArray(e.geometry));
+    const buildings = elements.filter(e => e.type === 'way' && e.tags && e.tags.building && Array.isArray(e.geometry)).slice(0, 260);
     if (!roads.length) throw new Error('No mapped roads were returned for this area. Try a nearby city centre.');
 
     this.clear();
@@ -73,34 +74,71 @@ export class CityWorld {
   }
 
   async findPlace(query) {
+    const key = query.trim().toLowerCase();
+    if (this.placeCache.has(key)) return this.placeCache.get(key);
+
+    // Photon is a browser-friendly OSM geocoder. Keep Nominatim as a fallback.
+    try {
+      const url = 'https://photon.komoot.io/api/?limit=1&q=' + encodeURIComponent(query);
+      const response = await fetch(url, { headers: { 'Accept': 'application/json' }, signal: AbortSignal.timeout(12000) });
+      if (!response.ok) throw new Error('Photon returned HTTP ' + response.status);
+      const json = await response.json();
+      const feature = json.features && json.features[0];
+      const coordinates = feature && feature.geometry && feature.geometry.coordinates;
+      if (coordinates && Number.isFinite(coordinates[0]) && Number.isFinite(coordinates[1])) {
+        const p = feature.properties || {};
+        const display = [p.name, p.city || p.locality || p.county, p.state, p.country]
+          .filter((value, index, values) => value && values.indexOf(value) === index).join(', ');
+        const place = { lon: String(coordinates[0]), lat: String(coordinates[1]), display_name: display || query };
+        this.placeCache.set(key, place);
+        return place;
+      }
+    } catch (error) {
+      console.warn('Photon lookup failed; trying Nominatim:', error);
+    }
+
+    // Nominatim is only queried after an explicit form submission, never as autocomplete.
     const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=' + encodeURIComponent(query);
-    const response = await fetch(url, { headers: { 'Accept': 'application/json', 'Accept-Language': 'en' } });
-    if (!response.ok) throw new Error('Place search failed (HTTP ' + response.status + ').');
+    const response = await fetch(url, { headers: { 'Accept': 'application/json', 'Accept-Language': 'en' }, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error('Place search services failed (HTTP ' + response.status + ').');
     const data = await response.json();
-    if (!data.length) throw new Error('No matching place found. Try adding a state, region or country.');
+    if (!data.length) throw new Error('No matching place found. Try adding a state or country.');
+    this.placeCache.set(key, data[0]);
     return data[0];
   }
 
-  async fetchMap(lat, lon) {
-    const query = '[out:json][timeout:35];(way(around:1250,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];way(around:850,' + lat + ',' + lon + ')["building"];);out geom;';
+  async fetchMap(lat, lon, onStatus = () => {}) {
+    // Smaller request = less server work, quicker transfer, and fewer physics colliders.
+    const query = '[out:json][timeout:20];(way(around:1050,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];way(around:620,' + lat + ',' + lon + ')["building"];);out geom qt;';
     const endpoints = [
-      'https://overpass-api.de/api/interpreter?data=',
-      'https://overpass.kumi.systems/api/interpreter?data=',
-      'https://overpass.nchc.org.tw/api/interpreter?data='
+      'https://overpass.private.coffee/api/interpreter',
+      'https://lz4.overpass-api.de/api/interpreter',
+      'https://overpass-api.de/api/interpreter'
     ];
-    let lastError = null;
-    for (const endpoint of endpoints) {
+    const failures = [];
+    for (let index = 0; index < endpoints.length; index++) {
+      const endpoint = endpoints[index];
+      onStatus('Loading map data (' + (index + 1) + '/3)', 'Trying a public OpenStreetMap data server…');
       try {
-        const response = await fetch(endpoint + encodeURIComponent(query), { headers: { 'Accept': 'application/json' }, signal: AbortSignal.timeout(45000) });
-        if (!response.ok) throw new Error('Map server returned HTTP ' + response.status);
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'Accept': 'application/json' },
+          body: new URLSearchParams({ data: query }),
+          signal: AbortSignal.timeout(20000)
+        });
+        if (!response.ok) throw new Error('Server returned HTTP ' + response.status);
         const json = await response.json();
-        if (!Array.isArray(json.elements)) throw new Error('Map server response was incomplete.');
+        if (!Array.isArray(json.elements)) throw new Error('Map server returned an invalid response');
+        if (!json.elements.some(element => element.type === 'way' && element.tags && element.tags.highway)) {
+          throw new Error('No road geometry in this response');
+        }
         return json.elements;
       } catch (error) {
-        lastError = error;
+        failures.push(error && error.message ? error.message : String(error));
+        console.warn('Overpass endpoint failed:', endpoint, error);
       }
     }
-    throw new Error('The OpenStreetMap data servers could not be reached. ' + (lastError?.message || 'Please try again.'));
+    throw new Error('Could not download the city map. All map servers failed: ' + failures.join(' · '));
   }
 
   clear() {
@@ -147,8 +185,10 @@ export class CityWorld {
     const markingPositions = [];
     const colliderBody = this.addFixedBody();
     let vertex = 0;
+    let segmentTotal = 0;
 
     for (const way of ways) {
+      if (segmentTotal >= 3200) break;
       const points = way.geometry.map(point => localPoint(point.lat, point.lon, this.origin));
       const width = ROAD_WIDTH[way.tags.highway] || 6;
       for (let i = 0; i < points.length - 1; i++) {
@@ -181,6 +221,7 @@ export class CityWorld {
         this.physics.createCollider(collider, colliderBody);
 
         this.roadSegments.push({ a, b, width });
+        segmentTotal++;
         if (['motorway', 'trunk', 'primary', 'secondary'].includes(way.tags.highway)) {
           const dashLength = 5.5, gap = 7;
           for (let d = 3; d < length - 2; d += dashLength + gap) {
@@ -226,8 +267,14 @@ export class CityWorld {
       shape.closePath();
 
       const height = buildingHeight(way.tags);
-      const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 1 });
-      geometry.rotateX(-Math.PI / 2);
+      let geometry;
+      try {
+        geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 1 });
+        geometry.rotateX(-Math.PI / 2);
+      } catch (error) {
+        console.warn('Skipping malformed building footprint:', error);
+        continue;
+      }
       const colorIndex = Math.abs(Number(way.id) || built) % materials.length;
       const mesh = new THREE.Mesh(geometry, materials[colorIndex]);
       mesh.position.y = 0;
