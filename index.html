@@ -6,11 +6,13 @@
   <meta name="theme-color" content="#111a23">
   <title>Dylan.Earth</title>
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <script type="importmap">
   {
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-      "@dimforge/rapier3d-compat": "https://esm.sh/@dimforge/rapier3d-compat@0.14.0"
+      "@dimforge/rapier3d-compat": "https://esm.sh/@dimforge/rapier3d-compat@0.14.0",
+      "leaflet": "https://esm.sh/leaflet@1.9.4"
     }
   }
   </script>
@@ -43,6 +45,7 @@
   </div>
 
   <nav class="game-tools panel" aria-label="Game controls">
+    <button id="open-map" title="Open map and teleport">⌖ MAP</button>
     <button id="camera-mode" title="Change camera (C)">CAMERA <b>CHASE</b></button>
     <button id="reset-car" title="Reset car (R)">↺ RESET</button>
     <button id="fullscreen" title="Fullscreen">⛶ FULLSCREEN</button>
@@ -63,6 +66,13 @@
     </div>
   </div>
 
+  <div class="map-overlay hidden" id="map-overlay">
+    <section class="map-card panel" role="dialog" aria-modal="true" aria-labelledby="map-title">
+      <header class="map-header"><div><strong id="map-title">WORLD MAP</strong><p>Click anywhere on the map, then teleport to load that area.</p></div><button id="close-map" type="button" aria-label="Close map">✕</button></header>
+      <div id="location-map" aria-label="Interactive OpenStreetMap"></div>
+      <footer class="map-footer"><span id="map-selection">Select a destination on the map</span><button id="teleport-map" class="primary" type="button" disabled>Teleport here</button></footer>
+    </section>
+  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="attribution">Map data © OpenStreetMap contributors</div>
   <script>
