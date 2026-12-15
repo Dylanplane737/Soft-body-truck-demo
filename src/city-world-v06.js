@@ -361,9 +361,22 @@ export class CityWorld {
       this.addBuildings(buildings);
     }
     this.loadPhase = 'Drawing parks and parking lots';
-    this.addWorldSurfaces(surfaceFeatures, terrain);
+    try {
+      this.addWorldSurfaces(surfaceFeatures, terrain);
+    } catch (error) {
+      console.warn('Could not render optional park and parking details; keeping the base city:', error);
+      this.parkingPolygons = [];
+      this.parkingCount = 0;
+      this.parkCount = 0;
+      this.churchCount = 0;
+    }
     this.loadPhase = 'Placing trees clear of roads and parking';
-    this.addTrees(surfaceFeatures, terrain);
+    try {
+      this.addTrees(surfaceFeatures, terrain);
+    } catch (error) {
+      console.warn('Could not place optional trees; keeping the base city:', error);
+      this.treeCount = 0;
+    }
     this.loadPhase = 'Building terrain collider';
     this.addGround(terrain);
     this.loadPhase = 'Finding a safe spawn point';
