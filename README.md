@@ -44,6 +44,8 @@ Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
 Road and building detail still depends on the tags and footprints available in OpenStreetMap. The game estimates lane layouts for roads without width/lane tags; it does not have a surveyed road-marking database.
 
+- Fix the 0.6.3 load-summary concatenation so a fully loaded world reaches the ready state instead of throwing a TypeError.
+
 ## 0.6.2 scope: more reliable house roofs and outbuildings
 
 - Estimate building orientation and dimensions from the footprint itself, so rotated houses can still receive residential styling.
