@@ -9,10 +9,18 @@ const ROAD_TYPES = Object.keys(ROAD_WIDTH).join('|');
 const BUILDING_COLORS = [0xc5c1b7, 0xb7c2c8, 0xc9b79e, 0x969f9c, 0xd0cfc7, 0xaab3bd];
 
 function localPoint(lat, lon, origin) {
+  if (!isValidGeoPoint(origin)) {
+    throw new Error('Map geometry could not be built because the city origin was missing or invalid.');
+  }
+  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) {
+    throw new Error('Map geometry contained a coordinate that was not a valid number.');
+  }
   const radius = 6378137;
+  const originLat = Number(origin.lat);
+  const originLon = Number(origin.lon);
   return {
-    x: (lon - origin.lon) * Math.PI / 180 * radius * Math.cos(origin.lat * Math.PI / 180),
-    z: -(lat - origin.lat) * Math.PI / 180 * radius
+    x: (Number(lon) - originLon) * Math.PI / 180 * radius * Math.cos(originLat * Math.PI / 180),
+    z: -(Number(lat) - originLat) * Math.PI / 180 * radius
   };
 }
 function distanceToSegmentOrigin(a, b) {
@@ -21,11 +29,16 @@ function distanceToSegmentOrigin(a, b) {
   return { x: a.x + dx * t, z: a.z + dz * t, dx, dz, distance: Math.hypot(a.x + dx * t, a.z + dz * t) };
 }
 function isValidGeoPoint(point) {
-  return Boolean(point && point.lat !== null && point.lat !== undefined &&
-    point.lon !== null && point.lon !== undefined &&
-    Number.isFinite(Number(point.lat)) && Number.isFinite(Number(point.lon)) &&
-    Number(point.lat) >= -90 && Number(point.lat) <= 90 &&
-    Number(point.lon) >= -180 && Number(point.lon) <= 180);
+  if (!point || typeof point !== 'object') return false;
+  const lat = point.lat;
+  const lon = point.lon;
+  if (lat === null || lat === undefined || lon === null || lon === undefined) return false;
+  if ((typeof lat === 'string' && !lat.trim()) || (typeof lon === 'string' && !lon.trim())) return false;
+  const numericLat = Number(lat);
+  const numericLon = Number(lon);
+  return Number.isFinite(numericLat) && Number.isFinite(numericLon) &&
+    numericLat >= -90 && numericLat <= 90 &&
+    numericLon >= -180 && numericLon <= 180;
 }
 
 function cleanGeoPoints(points) {
@@ -138,14 +151,15 @@ export class CityWorld {
     this.placeCache = new Map();
     this.terrainCache = new Map();
     this.lastTerrainRequestAt = 0;
+    this.loadPhase = 'Not started';
   }
 
   async load(query, onStatus = () => {}) {
+    this.loadPhase = 'Finding place';
     const place = query && typeof query === 'object' ? query : await this.findPlace(query);
-    if (!place || place.lat === null || place.lat === undefined ||
-      place.lon === null || place.lon === undefined ||
-      !Number.isFinite(Number(place.lat)) || !Number.isFinite(Number(place.lon))) {
-      throw new Error('The place search returned an incomplete location. Try searching by a nearby street address or city name.');
+    this.loadPhase = 'Checking place coordinates';
+    if (!isValidGeoPoint(place)) {
+      throw new Error('The place search returned an incomplete or invalid location. Try a nearby street address or a more specific city name.');
     }
     const lat = Number(place.lat);
     const lon = Number(place.lon);
@@ -154,6 +168,7 @@ export class CityWorld {
     }
     const displayName = (place.display_name || 'selected location').split(',').slice(0, 3).join(',');
 
+    this.loadPhase = 'Downloading roads';
     onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
     const roads = await this.fetchWays(
       '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 2200;',
@@ -163,6 +178,7 @@ export class CityWorld {
 
     let buildings = [];
     try {
+      this.loadPhase = 'Downloading buildings and school footprints';
       onStatus('Loading building footprints', 'Searching a wider area for buildings, schools, and multipolygon footprints…');
       const radius = 1100;
       const latDelta = radius / 111320;
@@ -187,6 +203,7 @@ export class CityWorld {
 
     let terrain = null;
     try {
+      this.loadPhase = 'Downloading elevation samples';
       onStatus('Sampling real terrain', 'Downloading elevation samples for the surrounding landscape…');
       terrain = await this.fetchTerrain(lat, lon);
     } catch (error) {
@@ -194,6 +211,7 @@ export class CityWorld {
       onStatus('Finishing the landscape', 'Elevation data was unavailable, so this area will use level ground.');
     }
 
+    this.loadPhase = 'Building road geometry';
     this.clear();
     this.origin = { lat, lon };
     this.label = place.display_name || displayName;
@@ -202,15 +220,22 @@ export class CityWorld {
     this.buildingCount = 0;
 
     this.addRoads(roads);
-    if (buildings.length) this.addBuildings(buildings);
+    if (buildings.length) {
+      this.loadPhase = 'Building building geometry';
+      this.addBuildings(buildings);
+    }
+    this.loadPhase = 'Building terrain collider';
     this.addGround(terrain);
+    this.loadPhase = 'Finding a safe spawn point';
+    const spawn = this.findSpawn();
+    this.loadPhase = 'Ready';
 
     return {
       name: this.label,
       roads: this.roadCount,
       buildings: this.buildingCount,
       terrain: Boolean(terrain),
-      spawn: this.findSpawn()
+      spawn
     };
   }
 
@@ -263,8 +288,13 @@ export class CityWorld {
   }
 
   async findPlace(query) {
-    const key = query.trim().toLowerCase();
-    if (this.placeCache.has(key)) return this.placeCache.get(key);
+    const key = String(query || '').trim().toLowerCase();
+    if (!key) throw new Error('Enter a city, school, or street address to load.');
+    if (this.placeCache.has(key)) {
+      const cached = this.placeCache.get(key);
+      if (isValidGeoPoint(cached)) return cached;
+      this.placeCache.delete(key);
+    }
 
     // Photon is a browser-friendly OSM geocoder. Keep Nominatim as a fallback.
     try {
@@ -272,10 +302,17 @@ export class CityWorld {
       const response = await fetch(url, { headers: { 'Accept': 'application/json' }, signal: AbortSignal.timeout(12000) });
       if (!response.ok) throw new Error('Photon returned HTTP ' + response.status);
       const json = await response.json();
-      const feature = json.features && json.features[0];
-      const coordinates = feature && feature.geometry && feature.geometry.coordinates;
-      if (coordinates && Number.isFinite(coordinates[0]) && Number.isFinite(coordinates[1])) {
-        const p = feature.properties || {};
+      const feature = Array.isArray(json?.features)
+        ? json.features.find(item => item && item.geometry && Array.isArray(item.geometry.coordinates))
+        : null;
+      const coordinates = feature?.geometry?.coordinates;
+      if (Array.isArray(coordinates) && coordinates.length >= 2 &&
+        coordinates[0] !== null && coordinates[0] !== undefined &&
+        coordinates[1] !== null && coordinates[1] !== undefined &&
+        Number.isFinite(Number(coordinates[0])) && Number.isFinite(Number(coordinates[1])) &&
+        Number(coordinates[1]) >= -90 && Number(coordinates[1]) <= 90 &&
+        Number(coordinates[0]) >= -180 && Number(coordinates[0]) <= 180) {
+        const p = feature.properties && typeof feature.properties === 'object' ? feature.properties : {};
         const display = [p.name, p.city || p.locality || p.county, p.state, p.country]
           .filter((value, index, values) => value && values.indexOf(value) === index).join(', ');
         const place = { lon: String(coordinates[0]), lat: String(coordinates[1]), display_name: display || query };
@@ -291,9 +328,11 @@ export class CityWorld {
     const response = await fetch(url, { headers: { 'Accept': 'application/json', 'Accept-Language': 'en' }, signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error('Place search services failed (HTTP ' + response.status + ').');
     const data = await response.json();
-    if (!data.length) throw new Error('No matching place found. Try adding a state or country.');
-    this.placeCache.set(key, data[0]);
-    return data[0];
+    if (!Array.isArray(data)) throw new Error('The place search returned an unexpected response.');
+    const place = data.find(entry => isValidGeoPoint(entry));
+    if (!place) throw new Error('No matching place with valid coordinates was found. Try adding a state or country.');
+    this.placeCache.set(key, place);
+    return place;
   }
 
   getOverpassEndpoints(lat, lon) {
@@ -384,7 +423,7 @@ export class CityWorld {
         const schoolNodes = dataKind === 'buildings' ? json.elements.filter(element =>
           element && element.type === 'node' && element.tags &&
           /^(school|college|university)$/.test(element.tags.amenity || '') &&
-          Number.isFinite(element.lat) && Number.isFinite(element.lon)
+          isValidGeoPoint(element)
         ) : [];
         const features = ways.slice();
         for (const node of schoolNodes) {
@@ -523,6 +562,9 @@ export class CityWorld {
   }
 
   addRoads(ways) {
+    if (!isValidGeoPoint(this.origin)) {
+      throw new Error('Road construction stopped because the city origin was missing or invalid.');
+    }
     const positions = [];
     const colors = [];
     const indices = [];
@@ -598,6 +640,9 @@ export class CityWorld {
   }
 
   addBuildings(ways) {
+    if (!isValidGeoPoint(this.origin)) {
+      throw new Error('Building construction stopped because the city origin was missing or invalid.');
+    }
     const colliderBody = this.addFixedBody();
     const materials = BUILDING_COLORS.map(color => new THREE.MeshStandardMaterial({ color, roughness: 0.88 }));
     const windowPositions = [];
