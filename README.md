@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.5** focuses on smoother road collisions, wider building coverage, facade details, and elevation-based terrain.
+A browser-based, real-world driving simulator. Version **0.5.1** hardens map geometry parsing so incomplete OpenStreetMap coordinates no longer abort city generation.
 
 ## Open the game
 
@@ -31,6 +31,12 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** open the world map, click a destination, then choose **Teleport here**
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.5.1 scope: malformed map-data protection
+
+- Validate every latitude/longitude pair before using it in roads, buildings, or multipolygon relation stitching.
+- Discard null, missing, non-numeric, and out-of-range coordinates rather than failing the complete city load.
+- Ignore malformed relation members and skip outlines that do not contain enough valid points.
 
 ## 0.5 scope: smoother roads and a richer world
 
