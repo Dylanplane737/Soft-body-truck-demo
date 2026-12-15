@@ -687,6 +687,7 @@ export class CityWorld {
     if (!best) return { x: 0, z: 0, yaw: -Math.PI / 2 };
     const length = Math.hypot(best.dx, best.dz) || 1;
     const dx = best.dx / length, dz = best.dz / length;
-    return { x: best.x, z: best.z, yaw: Math.atan2(dz, -dx) };
+    // Rapier and the aligned car model both face local +X.
+    return { x: best.x, z: best.z, yaw: Math.atan2(-dz, dx) };
   }
 }
