@@ -785,7 +785,7 @@ export class CityWorld {
         // Keep the client timeout longer than the Overpass QL timeout above.
         // The previous 12-second browser abort could cancel a valid query before
         // the server's own 18-second limit was reached.
-        const requestTimeout = dataKind === 'roads' ? 30000 : dataKind === 'features' ? 10000 : 22000;
+        const requestTimeout = dataKind === 'roads' ? 30000 : dataKind === 'features' ? 15000 : 22000;
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -836,7 +836,7 @@ export class CityWorld {
         }) : [];
         const schoolNodes = dataKind === 'buildings' ? json.elements.filter(element =>
           element && element.type === 'node' && element.tags &&
-          /^(school|college|university)$/.test(element.tags.amenity || '') &&
+          /^(school|college|university|kindergarten)$/.test(element.tags.amenity || '') &&
           isValidGeoPoint(element)
         ) : [];
         const neighborhoodNodes = dataKind === 'features' ? json.elements.filter(element =>
