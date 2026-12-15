@@ -20,7 +20,7 @@ function parseMetricLength(value) {
 
 function roadLaneLayout(tags = {}) {
   const highway = String(tags.highway || 'road').toLowerCase();
-  const oneWay = /^(yes|1|true)$/.test(String(tags.oneway || '').toLowerCase());
+  const oneWay = /^(yes|1|true|-1|reverse)$/.test(String(tags.oneway || '').toLowerCase());
   const readLanes = value => {
     const parsed = parseInt(String(value || ''), 10);
     return Number.isFinite(parsed) && parsed > 0 ? Math.min(8, parsed) : null;
@@ -47,7 +47,10 @@ function roadLaneLayout(tags = {}) {
   const fallbackWidth = ROAD_WIDTH[highway] || 6;
   const major = /^(motorway|trunk|primary|secondary)$/.test(highway);
   const estimatedWidth = lanes * 3.25 + (major ? 1.15 : 0.45);
-  const width = THREE.MathUtils.clamp(taggedWidth || Math.max(fallbackWidth, estimatedWidth), 3.2, 27);
+  const hasExplicitLaneData = readLanes(tags.lanes) !== null ||
+    explicitForward !== null || explicitBackward !== null;
+  const estimatedOrDefault = hasExplicitLaneData ? estimatedWidth : Math.max(fallbackWidth, estimatedWidth);
+  const width = THREE.MathUtils.clamp(taggedWidth || estimatedOrDefault, 3.2, 27);
   lanes = Math.max(1, Math.min(lanes, Math.floor(width / 2.55)));
 
   let backwardLanes, forwardLanes;
@@ -1154,9 +1157,13 @@ export class CityWorld {
       }
       return count ? { x: x / count, z: z / count } : null;
     };
+    const campusMembership = new Map();
     const isInsideSchoolGrounds = feature => {
+      if (campusMembership.has(feature)) return campusMembership.get(feature);
       const center = centerForFeature(feature);
-      return Boolean(center && campusAreas.some(polygon => pointInPolygon(center.x, center.z, polygon)));
+      const inside = Boolean(center && campusAreas.some(polygon => pointInPolygon(center.x, center.z, polygon)));
+      campusMembership.set(feature, inside);
+      return inside;
     };
     const orderedWays = ways.slice().sort((left, right) => {
       const priority = feature => {
@@ -1533,6 +1540,8 @@ export class CityWorld {
         for (let i = 0; i < attribute.count; i++) {
           attribute.setXYZ(i, attribute.getX(i), averageHeight + 0.045, -attribute.getY(i));
         }
+        attribute.needsUpdate = true;
+        geometry.computeVertexNormals();
         this.waterCount++;
         this.group.add(new THREE.Mesh(geometry, materials.water));
         continue;
