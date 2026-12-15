@@ -65,21 +65,45 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="attribution">Map data © OpenStreetMap contributors</div>
-  <script type="module">
-    try {
-      await import("./src/main.js");
-    } catch (error) {
-      console.error("Dylan.Earth failed to start:", error);
-      document.getElementById("loading-title").textContent = "Dylan.Earth could not start";
-      document.getElementById("loading-message").textContent =
-        "A required 3D or physics module failed to load. Check the internet connection, then reload. Details: " +
-        (error && error.message ? error.message : String(error));
-      document.querySelector(".progress").classList.add("hidden");
-      document.getElementById("load-city").disabled = false;
-      document.getElementById("retry-load").classList.remove("hidden");
-      document.getElementById("retry-load").textContent = "Reload Dylan.Earth";
-      document.getElementById("retry-load").onclick = () => location.reload();
-    }
+  <script>
+    (async () => {
+      const title = document.getElementById("loading-title");
+      const message = document.getElementById("loading-message");
+      const progress = document.querySelector(".progress");
+      const retry = document.getElementById("retry-load");
+
+      if (location.protocol === "file:") {
+        title.textContent = "Open Dylan.Earth through a website";
+        message.textContent =
+          "You opened the project from a ZIP file. Browsers block its JavaScript modules on file:// URLs. " +
+          "Use the GitHub Pages site after it is published, or run the project from a local HTTP server. " +
+          "See the README for the one-time GitHub Pages setup.";
+        progress.classList.add("hidden");
+        retry.classList.remove("hidden");
+        retry.textContent = "Open GitHub Pages settings";
+        retry.onclick = () => window.open(
+          "https://github.com/Dylanplane737/Soft-body-truck-demo/settings/pages",
+          "_blank",
+          "noopener"
+        );
+        return;
+      }
+
+      try {
+        await import("./src/main.js");
+      } catch (error) {
+        console.error("Dylan.Earth failed to start:", error);
+        title.textContent = "Dylan.Earth could not start";
+        message.textContent =
+          "A required 3D or physics module failed to load. Check the internet connection, then reload. Details: " +
+          (error && error.message ? error.message : String(error));
+        progress.classList.add("hidden");
+        document.getElementById("load-city").disabled = false;
+        retry.classList.remove("hidden");
+        retry.textContent = "Reload Dylan.Earth";
+        retry.onclick = () => location.reload();
+      }
+    })();
   </script>
 </body>
 </html>
