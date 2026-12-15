@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.6.2** improves house recognition on rotated footprints, gives irregular roofs a safe footprint-matched fallback, and makes clearly tagged sheds and garages shorter.
+A browser-based, real-world driving simulator. Version **0.6.3** improves large school building coverage, uses mapped road widths and lane markings, and renders mapped lakes, rivers, canals, and streams.
 
 ## Open the game
 
@@ -31,6 +31,18 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** open the world map, click a destination, then choose **Teleport here**
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.6.3 scope: schools, road lanes, and water
+
+- Expand the building search radius and query building parts as well as complete building outlines, with a larger result cap for school and campus areas.
+- Prioritize mapped educational buildings and use school-campus boundaries to identify individual building footprints inside a school ground.
+- Allow much larger footprints for school/campus buildings and other tagged public structures, while leaving ordinary building size limits in place.
+- Read road width, total lane count, directional lane counts, and one-way tags when available. Use road-class estimates when map tags are missing.
+- Draw yellow center dividers on suitable two-way roads, white separators between same-direction lanes, and edge lines on wider major roads.
+- Request mapped natural-water polygons, reservoirs, riverbanks, and linear rivers, canals, streams, and ditches.
+- Render mapped water as blue surfaces. Water features remain optional, so missing water data does not stop the city from loading.
+
+Road and building detail still depends on the tags and footprints available in OpenStreetMap. The game estimates lane layouts for roads without width/lane tags; it does not have a surveyed road-marking database.
 
 ## 0.6.2 scope: more reliable house roofs and outbuildings
 
