@@ -20,6 +20,70 @@ function distanceToSegmentOrigin(a, b) {
   const t = Math.max(0, Math.min(1, -(a.x * dx + a.z * dz) / (dx * dx + dz * dz || 1)));
   return { x: a.x + dx * t, z: a.z + dz * t, dx, dz, distance: Math.hypot(a.x + dx * t, a.z + dz * t) };
 }
+function sameGeoPoint(a, b) {
+  return Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lon - b.lon) < 1e-7;
+}
+
+function stitchOuterRings(relation) {
+  const pending = (relation.members || [])
+    .filter(member => member.type === 'way' && (!member.role || member.role === 'outer') &&
+      Array.isArray(member.geometry) && member.geometry.length >= 2)
+    .map(member => member.geometry.slice());
+  const rings = [];
+
+  while (pending.length) {
+    const ring = pending.shift();
+    let changed = true;
+    let guard = 0;
+    while (changed && pending.length && guard++ < 100) {
+      changed = false;
+      if (sameGeoPoint(ring[0], ring[ring.length - 1])) break;
+      for (let i = 0; i < pending.length; i++) {
+        const segment = pending[i];
+        const first = ring[0], last = ring[ring.length - 1];
+        if (sameGeoPoint(last, segment[0])) ring.push(...segment.slice(1));
+        else if (sameGeoPoint(last, segment[segment.length - 1])) ring.push(...segment.slice().reverse().slice(1));
+        else if (sameGeoPoint(first, segment[segment.length - 1])) ring.unshift(...segment.slice(0, -1));
+        else if (sameGeoPoint(first, segment[0])) ring.unshift(...segment.slice(1).reverse());
+        else continue;
+        pending.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+    if (ring.length >= 4 && sameGeoPoint(ring[0], ring[ring.length - 1])) rings.push(ring);
+  }
+  return rings;
+}
+
+function interpolateTerrain(terrain, x, z) {
+  const { gridSize, radius, elevations } = terrain;
+  const gx = THREE.MathUtils.clamp((x + radius) / (radius * 2) * (gridSize - 1), 0, gridSize - 1);
+  const gz = THREE.MathUtils.clamp((z + radius) / (radius * 2) * (gridSize - 1), 0, gridSize - 1);
+  const x0 = Math.floor(gx), z0 = Math.floor(gz);
+  const x1 = Math.min(gridSize - 1, x0 + 1), z1 = Math.min(gridSize - 1, z0 + 1);
+  const tx = gx - x0, tz = gz - z0;
+  const at = (ix, iz) => elevations[iz * gridSize + ix] - terrain.baseElevation;
+  const a = THREE.MathUtils.lerp(at(x0, z0), at(x1, z0), tx);
+  const b = THREE.MathUtils.lerp(at(x0, z1), at(x1, z1), tx);
+  return THREE.MathUtils.lerp(a, b, tz);
+}
+
+function distanceToRoads(x, z, segments) {
+  let best = Infinity;
+  for (const segment of segments) {
+    const dx = segment.b.x - segment.a.x;
+    const dz = segment.b.z - segment.a.z;
+    const lengthSquared = dx * dx + dz * dz || 1;
+    const t = THREE.MathUtils.clamp(((x - segment.a.x) * dx + (z - segment.a.z) * dz) / lengthSquared, 0, 1);
+    const px = segment.a.x + dx * t;
+    const pz = segment.a.z + dz * t;
+    const distance = Math.hypot(x - px, z - pz);
+    if (distance < best) best = distance;
+  }
+  return best;
+}
+
 function buildingHeight(tags) {
   const rawHeight = parseFloat(String(tags.height || '').replace(/[^0-9.]/g, ''));
   if (Number.isFinite(rawHeight) && rawHeight >= 3 && rawHeight <= 180) return rawHeight;
@@ -45,52 +109,116 @@ export class CityWorld {
     this.roadCount = 0;
     this.buildingCount = 0;
     this.placeCache = new Map();
+    this.terrainCache = new Map();
   }
 
   async load(query, onStatus = () => {}) {
     const place = query && typeof query === 'object' ? query : await this.findPlace(query);
     const lat = Number(place.lat);
     const lon = Number(place.lon);
-    const displayName = place.display_name.split(',').slice(0, 3).join(',');
+    const displayName = (place.display_name || 'selected location').split(',').slice(0, 3).join(',');
 
-    // Roads are the essential data. Request them first and keep the query small.
     onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
     const roads = await this.fetchWays(
-      '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 1400;',
+      '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 2200;',
       lat, lon, onStatus, 'roads', 4, true
     );
     if (!roads.length) throw new Error('The map service returned no roads for this area. Try searching for a nearby city centre.');
 
-    // Building footprints are optional: a busy building query must never block driving.
     let buildings = [];
     try {
-      onStatus('Building the city', 'Roads are ready. Loading nearby building footprints…');
-      buildings = await this.fetchWays(
-        '[out:json][timeout:18];way(around:380,' + lat + ',' + lon + ')["building"];out geom 180;',
-        lat, lon, onStatus, 'buildings', 2
-      );
+      onStatus('Loading building footprints', 'Searching a wider area for buildings, schools, and multipolygon footprints…');
+      const radius = 760;
+      const latDelta = radius / 111320;
+      const lonDelta = radius / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+      const south = lat - latDelta, north = lat + latDelta;
+      const west = lon - lonDelta, east = lon + lonDelta;
+      const bbox = [south, west, north, east].map(value => value.toFixed(6)).join(',');
+      const buildingQuery = '[out:json][timeout:25];(' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university)$"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university)$"];' +
+        ');out geom(' + bbox + ') 1100;';
+      buildings = await this.fetchWays(buildingQuery, lat, lon, onStatus, 'buildings', 3);
     } catch (error) {
       console.warn('Building footprints unavailable; continuing with roads:', error);
-      onStatus('Finishing the city', 'Roads loaded. Some building footprints could not be reached, so the game is continuing without them.');
+      onStatus('Finishing the city', 'Roads are ready. Building data was unavailable from the map servers.');
     }
 
-    // Only replace the previous world after the required road data is ready.
+    let terrain = null;
+    try {
+      onStatus('Sampling real terrain', 'Downloading elevation samples for the surrounding landscape…');
+      terrain = await this.fetchTerrain(lat, lon);
+    } catch (error) {
+      console.warn('Terrain elevation unavailable; using a flat fallback:', error);
+      onStatus('Finishing the landscape', 'Elevation data was unavailable, so this area will use level ground.');
+    }
+
     this.clear();
     this.origin = { lat, lon };
-    this.label = place.display_name;
+    this.label = place.display_name || displayName;
     this.roadSegments = [];
     this.roadCount = roads.length;
     this.buildingCount = 0;
 
-    this.addGround();
     this.addRoads(roads);
     if (buildings.length) this.addBuildings(buildings);
+    this.addGround(terrain);
+
     return {
-      name: place.display_name,
+      name: this.label,
       roads: this.roadCount,
       buildings: this.buildingCount,
+      terrain: Boolean(terrain),
       spawn: this.findSpawn()
     };
+  }
+
+  async fetchTerrain(lat, lon) {
+    const cacheKey = lat.toFixed(3) + ',' + lon.toFixed(3);
+    if (this.terrainCache.has(cacheKey)) return this.terrainCache.get(cacheKey);
+
+    // Open Topo Data's public endpoint accepts up to 100 locations per request.
+    // A 9x9 SRTM sample grid keeps this to one request per world load.
+    const gridSize = 9;
+    const radius = 950;
+    const latStep = radius / 4 / 111320;
+    const lonStep = radius / 4 / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+    const locations = [];
+    for (let row = 0; row < gridSize; row++) {
+      for (let column = 0; column < gridSize; column++) {
+        const x = -radius + (column / (gridSize - 1)) * radius * 2;
+        const z = -radius + (row / (gridSize - 1)) * radius * 2;
+        const sampleLat = lat - z / 111320;
+        const sampleLon = lon + x / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+        locations.push(sampleLat.toFixed(6) + ',' + sampleLon.toFixed(6));
+      }
+    }
+
+    const response = await fetch('https://api.opentopodata.org/v1/srtm90m', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'Accept': 'application/json' },
+      body: 'locations=' + encodeURIComponent(locations.join('|')) + '&interpolation=cubic',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error('Elevation service returned HTTP ' + response.status);
+    const json = await response.json();
+    if (json.status !== 'OK' || !Array.isArray(json.results) || json.results.length !== gridSize * gridSize) {
+      throw new Error('Elevation service returned incomplete terrain samples');
+    }
+    const elevations = json.results.map(result => Number(result.elevation));
+    if (elevations.some(value => !Number.isFinite(value))) throw new Error('Terrain data contains missing elevation samples');
+
+    const terrain = {
+      gridSize,
+      radius,
+      elevations,
+      baseElevation: elevations[Math.floor(gridSize / 2) * gridSize + Math.floor(gridSize / 2)]
+    };
+    this.terrainCache.set(cacheKey, terrain);
+    return terrain;
   }
 
   async findPlace(query) {
@@ -205,11 +333,28 @@ export class CityWorld {
         const ways = json.elements.filter(element =>
           element && element.type === 'way' && element.tags && Array.isArray(element.geometry)
         );
-        if (requireResults && ways.length === 0) {
-          throw new Error('server returned no road features for this region; trying another provider');
+        const relations = dataKind === 'buildings' ? json.elements.filter(element =>
+          element && element.type === 'relation' && element.tags &&
+          (element.tags.building || /^(school|college|university)$/.test(element.tags.amenity || ''))
+        ) : [];
+        const features = ways.slice();
+        for (const relation of relations) {
+          const rings = stitchOuterRings(relation);
+          rings.forEach((geometry, ringIndex) => {
+            features.push({
+              type: 'way',
+              id: String(relation.id) + '-outer-' + ringIndex,
+              tags: relation.tags,
+              geometry,
+              sourceRelation: relation.id
+            });
+          });
+        }
+        if (requireResults && features.length === 0) {
+          throw new Error('server returned no map features for this region; trying another provider');
         }
         this.lastWorkingEndpoint = endpoint;
-        return ways;
+        return features;
       } catch (error) {
         const reason = error && error.message ? error.message : String(error);
         failures.push(host + ': ' + reason);
@@ -243,18 +388,68 @@ export class CityWorld {
     return body;
   }
 
-  addGround() {
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(3200, 3200),
-      new THREE.MeshStandardMaterial({ color: 0x698568, roughness: 1 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.22;
+  addGround(terrain = null) {
+    if (!terrain) {
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(3200, 3200),
+        new THREE.MeshStandardMaterial({ color: 0x698568, roughness: 1 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -0.22;
+      this.group.add(ground);
+
+      const body = this.addFixedBody();
+      this.physics.createCollider(
+        this.RAPIER.ColliderDesc.cuboid(1600, 0.22, 1600).setTranslation(0, -0.25, 0).setFriction(1),
+        body
+      );
+      return;
+    }
+
+    const divisions = 32;
+    const size = terrain.radius * 2;
+    const positions = [];
+    const colors = [];
+    const indices = [];
+    for (let row = 0; row <= divisions; row++) {
+      const z = -terrain.radius + (row / divisions) * size;
+      for (let column = 0; column <= divisions; column++) {
+        const x = -terrain.radius + (column / divisions) * size;
+        const nearestRoad = distanceToRoads(x, z, this.roadSegments);
+        const t = THREE.MathUtils.clamp((nearestRoad - 9) / 34, 0, 1);
+        const blend = t * t * (3 - 2 * t);
+        const elevation = THREE.MathUtils.clamp(interpolateTerrain(terrain, x, z), -75, 75);
+        const y = -0.045 + elevation * blend;
+        positions.push(x, y, z);
+
+        const slopeTint = THREE.MathUtils.clamp(Math.abs(elevation) / 75, 0, 1);
+        colors.push(0.30 - slopeTint * 0.035, 0.43 - slopeTint * 0.055, 0.25 - slopeTint * 0.045);
+      }
+    }
+    for (let row = 0; row < divisions; row++) {
+      for (let column = 0; column < divisions; column++) {
+        const a = row * (divisions + 1) + column;
+        const b = a + 1;
+        const c = a + divisions + 1;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const ground = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 1, side: THREE.DoubleSide
+    }));
     this.group.add(ground);
 
+    // A matching trimesh collider lets the car drive over the sampled terrain.
     const body = this.addFixedBody();
     this.physics.createCollider(
-      this.RAPIER.ColliderDesc.cuboid(1600, 0.22, 1600).setTranslation(0, -0.25, 0).setFriction(1),
+      this.RAPIER.ColliderDesc.trimesh(new Float32Array(positions), new Uint32Array(indices)).setFriction(1),
       body
     );
   }
@@ -294,8 +489,8 @@ export class CityWorld {
 
         const yaw = Math.atan2(dx, dz);
         const rotation = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
-        const collider = this.RAPIER.ColliderDesc.cuboid(width / 2, 0.10, length / 2)
-          .setTranslation((a.x + b.x) / 2, 0.015, (a.z + b.z) / 2)
+        const collider = this.RAPIER.ColliderDesc.cuboid(width / 2, 0.025, length / 2 + 0.18)
+          .setTranslation((a.x + b.x) / 2, -0.007, (a.z + b.z) / 2)
           .setRotation(rotation)
           .setFriction(1.15)
           .setRestitution(0.02);
@@ -334,20 +529,40 @@ export class CityWorld {
 
   addBuildings(ways) {
     const colliderBody = this.addFixedBody();
-    const materials = BUILDING_COLORS.map(color => new THREE.MeshStandardMaterial({ color, roughness: 0.92 }));
+    const materials = BUILDING_COLORS.map(color => new THREE.MeshStandardMaterial({ color, roughness: 0.88 }));
+    const windowPositions = [];
+    const windowIndices = [];
+    const windowMaterial = new THREE.MeshStandardMaterial({
+      color: 0x263d50, metalness: 0.34, roughness: 0.22,
+      emissive: 0x152635, emissiveIntensity: 0.22, side: THREE.DoubleSide
+    });
     let built = 0;
+
     for (const way of ways) {
-      if (built >= 420 || way.geometry.length < 4 || way.geometry.length > 90) continue;
-      const points = way.geometry.map(point => localPoint(point.lat, point.lon, this.origin));
-      const first = points[0], last = points[points.length - 1];
-      if (Math.hypot(first.x - last.x, first.z - last.z) > 1.5) continue;
+      if (built >= 850 || !Array.isArray(way.geometry) || way.geometry.length < 4) continue;
+      let points = way.geometry.map(point => localPoint(point.lat, point.lon, this.origin));
+      // Keep detailed school and campus outlines, but remove near-duplicate vertices.
+      const simplified = [];
+      for (const point of points) {
+        const previous = simplified[simplified.length - 1];
+        if (!previous || Math.hypot(point.x - previous.x, point.z - previous.z) > 0.65) simplified.push(point);
+      }
+      points = simplified;
+      if (points.length < 4 || Math.hypot(points[0].x - points[points.length - 1].x,
+        points[0].z - points[points.length - 1].z) > 1.5) continue;
+
+      const xs = points.map(point => point.x), zs = points.map(point => point.z);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+      const width = maxX - minX, depth = maxZ - minZ;
+      if (width < 2 || depth < 2 || width > 240 || depth > 240) continue;
 
       const shape = new THREE.Shape();
       shape.moveTo(points[0].x, -points[0].z);
       for (let i = 1; i < points.length; i++) shape.lineTo(points[i].x, -points[i].z);
       shape.closePath();
 
-      const height = buildingHeight(way.tags);
+      const height = buildingHeight(way.tags || {});
       let geometry;
       try {
         geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 1 });
@@ -356,22 +571,67 @@ export class CityWorld {
         console.warn('Skipping malformed building footprint:', error);
         continue;
       }
-      const colorIndex = Math.abs(Number(way.id) || built) % materials.length;
-      const mesh = new THREE.Mesh(geometry, materials[colorIndex]);
+      const paletteIndex = Math.abs(Number(way.id) || built) % materials.length;
+      const mesh = new THREE.Mesh(geometry, materials[paletteIndex]);
       mesh.position.y = 0;
       this.group.add(mesh);
 
-      const xs = points.map(point => point.x), zs = points.map(point => point.z);
-      const minX = Math.min(...xs), maxX = Math.max(...xs);
-      const minZ = Math.min(...zs), maxZ = Math.max(...zs);
-      const width = maxX - minX, depth = maxZ - minZ;
-      if (width > 2 && depth > 2 && width < 120 && depth < 120) {
+      // Generate a restrained window pattern on each exterior wall.
+      let area = 0;
+      for (let i = 0; i < points.length - 1; i++) {
+        area += points[i].x * points[i + 1].z - points[i + 1].x * points[i].z;
+      }
+      const outwardSign = area >= 0 ? 1 : -1;
+      const floorsFromTags = parseFloat(way.tags?.['building:levels'] || '');
+      const floors = Math.max(1, Math.min(24,
+        Number.isFinite(floorsFromTags) && floorsFromTags > 0 ? Math.round(floorsFromTags) : Math.floor(height / 3.2)));
+      for (let i = 0; i < points.length - 1; i++) {
+        const a = points[i], b = points[i + 1];
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const length = Math.hypot(dx, dz);
+        if (length < 5) continue;
+        const ux = dx / length, uz = dz / length;
+        const nx = dz / length * outwardSign, nz = -dx / length * outwardSign;
+        const columns = Math.min(24, Math.max(1, Math.floor(length / 2.65)));
+        const windowWidth = Math.min(1.15, (length / (columns + 1)) * 0.55);
+        for (let row = 0; row < floors; row++) {
+          const y = 0.95 + row * 3.05;
+          if (y + 1.15 > height - 0.25) break;
+          for (let column = 0; column < columns; column++) {
+            if (windowPositions.length / 12 >= 24000) break;
+            const t = (column + 1) / (columns + 1);
+            const cx = a.x + dx * t + nx * 0.035;
+            const cz = a.z + dz * t + nz * 0.035;
+            const leftX = cx - ux * windowWidth / 2, leftZ = cz - uz * windowWidth / 2;
+            const rightX = cx + ux * windowWidth / 2, rightZ = cz + uz * windowWidth / 2;
+            const vertex = windowPositions.length / 3;
+            windowPositions.push(
+              leftX, y, leftZ,
+              rightX, y, rightZ,
+              rightX, y + 1.15, rightZ,
+              leftX, y + 1.15, leftZ
+            );
+            windowIndices.push(vertex, vertex + 1, vertex + 2, vertex, vertex + 2, vertex + 3);
+          }
+        }
+      }
+
+      // Retain conservative collision boxes for ordinary building-sized footprints.
+      if (width < 120 && depth < 120) {
         const collider = this.RAPIER.ColliderDesc.cuboid(width / 2, height / 2, depth / 2)
           .setTranslation((minX + maxX) / 2, height / 2, (minZ + maxZ) / 2)
           .setFriction(0.8);
         this.physics.createCollider(collider, colliderBody);
       }
       built++;
+    }
+
+    if (windowPositions.length) {
+      const windowGeometry = new THREE.BufferGeometry();
+      windowGeometry.setAttribute('position', new THREE.Float32BufferAttribute(windowPositions, 3));
+      windowGeometry.setIndex(windowIndices);
+      windowGeometry.computeVertexNormals();
+      this.group.add(new THREE.Mesh(windowGeometry, windowMaterial));
     }
     this.buildingCount = built;
   }
