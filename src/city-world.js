@@ -56,7 +56,7 @@ export class CityWorld {
     // Roads are the essential data. Request them first and keep the query small.
     onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
     const roads = await this.fetchWays(
-      '[out:json][timeout:18];way(around:820,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 1400;',
+      '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 1400;',
       lat, lon, onStatus, 'roads', 4, true
     );
     if (!roads.length) throw new Error('The map service returned no roads for this area. Try searching for a nearby city centre.');
@@ -66,7 +66,7 @@ export class CityWorld {
     try {
       onStatus('Building the city', 'Roads are ready. Loading nearby building footprints…');
       buildings = await this.fetchWays(
-        '[out:json][timeout:12];way(around:440,' + lat + ',' + lon + ')["building"];out geom 180;',
+        '[out:json][timeout:18];way(around:380,' + lat + ',' + lon + ')["building"];out geom 180;',
         lat, lon, onStatus, 'buildings', 2
       );
     } catch (error) {
@@ -140,14 +140,15 @@ export class CityWorld {
     else if (lon >= -25 && lon <= 60 && lat < 34 && lat > -40) endpoints.push('https://ovp.dresel.systems/api-af/interpreter');
     else if (lon > 60 && lon < 180) endpoints.push('https://ovp.dresel.systems/api-as/interpreter');
 
-    // A dedicated Virginia instance is useful if the regional service is missing this extract.
-    if (inVirginia) endpoints.push('https://overpass.maprva.org/api/interpreter');
-
-    // These public services advertise global data coverage.
+    // Prefer global public services with published support for application use.
+    // Private.coffee is a high-capacity global instance; VK Maps is another public fallback.
     endpoints.push(
-      'https://maps.vk.com/osm/tools/overpass/api/',
-      'https://overpass.private.coffee/api/interpreter'
+      'https://overpass.private.coffee/api/interpreter',
+      'https://maps.vk.com/osm/tools/overpass/api/'
     );
+
+    // MapRVA is a final, Virginia-only fallback rather than an early dependency.
+    if (inVirginia) endpoints.push('https://overpass.maprva.org/api/interpreter');
     return [...new Set(endpoints)];
   }
 
@@ -167,6 +168,10 @@ export class CityWorld {
         'Connecting to ' + host + '…');
 
       try {
+        // Keep the client timeout longer than the Overpass QL timeout above.
+        // The previous 12-second browser abort could cancel a valid query before
+        // the server's own 18-second limit was reached.
+        const requestTimeout = dataKind === 'roads' ? 30000 : 22000;
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -175,7 +180,7 @@ export class CityWorld {
           },
           body: 'data=' + encodeURIComponent(query),
           credentials: 'omit',
-          signal: AbortSignal.timeout(12000)
+          signal: AbortSignal.timeout(requestTimeout)
         });
 
         const body = await response.text();
