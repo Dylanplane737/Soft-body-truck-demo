@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import L from 'leaflet';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CityWorld } from './city-world.js';
 import { PlayerCar } from './vehicle.js';
@@ -27,6 +28,8 @@ const keys = Object.create(null);
 const input = { forward: false, reverse: false, left: false, right: false, brake: false };
 let rapier, physics, city, car, loading = false, worldReady = false, lastSpawn = null;
 let cameraMode = 0;
+let locationMap = null;
+let mapMarker = null;
 let toastTimer = null;
 let previousTime = 0;
 
@@ -76,12 +79,13 @@ function updateHUD() {
   $('gear').textContent = reverse ? 'R' : (state.speedMph < 1 && !input.forward ? 'P' : 'D');
   $('drive-mode').textContent = reverse ? 'REVERSE' : (state.speedMph < 1 && !input.forward ? 'IDLE' : 'DRIVE');
 }
-function loadCity(name) {
+function loadCity(query) {
   if (loading) return;
+  const name = typeof query === 'string' ? query : (query.display_name || 'selected map location');
   loading = true;
   showLoading('Finding ' + name, 'Searching place names and loading real OpenStreetMap roads and building footprints…');
   setWorldStatus('Loading real city data', 'Connecting to OpenStreetMap…');
-  city.load(name, (title, detail) => {
+  city.load(query, (title, detail) => {
     $('loading-title').textContent = title;
     $('loading-message').textContent = detail;
   }).then(result => {
@@ -89,6 +93,10 @@ function loadCity(name) {
     car.reset(lastSpawn);
     $('place-name').textContent = result.name.split(',').slice(0, 3).join(',');
     $('city-query').value = result.name.split(',').slice(0, 3).join(',');
+    if (locationMap) {
+      locationMap.setView([Number(city.origin.lat), Number(city.origin.lon)], 15);
+      if (mapMarker) mapMarker.setLatLng([Number(city.origin.lat), Number(city.origin.lon)]);
+    }
     worldReady = true;
     setWorldStatus('WORLD READY', result.roads.toLocaleString() + ' road sections · ' + result.buildings.toLocaleString() + ' generated buildings. Drive anywhere in this loaded area.');
     hideLoading();
@@ -98,6 +106,31 @@ function loadCity(name) {
     setWorldStatus('MAP LOAD FAILED', error.message);
     showError(error.message + ' Check your connection or try a more specific city search.');
   }).finally(() => { loading = false; });
+}
+
+function openLocationMap() {
+  $('map-overlay').classList.remove('hidden');
+  if (!locationMap) {
+    locationMap = L.map('location-map', { zoomControl: true }).setView(
+      city.origin ? [Number(city.origin.lat), Number(city.origin.lon)] : [37.0299, -76.3452], 14
+    );
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(locationMap);
+    locationMap.on('click', event => {
+      const lat = event.latlng.lat, lon = event.latlng.lng;
+      if (mapMarker) mapMarker.setLatLng(event.latlng);
+      else mapMarker = L.marker(event.latlng).addTo(locationMap);
+      $('map-selection').textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+      $('teleport-map').disabled = false;
+      $('teleport-map').onclick = () => {
+        $('map-overlay').classList.add('hidden');
+        loadCity({ lat: String(lat), lon: String(lon), display_name: `Map location (${lat.toFixed(4)}, ${lon.toFixed(4)})` });
+      };
+    });
+  }
+  setTimeout(() => locationMap.invalidateSize(), 60);
+  if (city.origin) locationMap.setView([Number(city.origin.lat), Number(city.origin.lon)], 15);
 }
 
 function animate(time) {
@@ -145,6 +178,11 @@ async function start() {
     $('reset-car').addEventListener('click', () => {
       if (lastSpawn && worldReady) car.reset(lastSpawn);
       toast(worldReady ? 'Car reset to the nearest mapped road.' : 'Load a city first.');
+    });
+    $('open-map').addEventListener('click', openLocationMap);
+    $('close-map').addEventListener('click', () => $('map-overlay').classList.add('hidden'));
+    $('map-overlay').addEventListener('click', event => {
+      if (event.target === $('map-overlay')) $('map-overlay').classList.add('hidden');
     });
     $('camera-mode').addEventListener('click', () => {
       cameraMode = (cameraMode + 1) % 3;
