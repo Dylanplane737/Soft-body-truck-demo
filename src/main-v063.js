@@ -135,7 +135,7 @@ function loadCity(query) {
       result.parkingLots.toLocaleString() + ' parking lots · ' +
       result.churches.toLocaleString() + ' worship sites · ' +
       result.water.toLocaleString() + ' water features · ' +
-      result.parks.toLocaleString() + ' parks/woodlands · '
+      result.parks.toLocaleString() + ' parks/woodlands · ' +
       (result.terrain ? 'elevation terrain loaded.' : 'flat terrain fallback.'));
     hideLoading();
     toast('Welcome to ' + result.name.split(',')[0] + '.');
