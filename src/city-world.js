@@ -20,15 +20,27 @@ function distanceToSegmentOrigin(a, b) {
   const t = Math.max(0, Math.min(1, -(a.x * dx + a.z * dz) / (dx * dx + dz * dz || 1)));
   return { x: a.x + dx * t, z: a.z + dz * t, dx, dz, distance: Math.hypot(a.x + dx * t, a.z + dz * t) };
 }
+function isValidGeoPoint(point) {
+  return Boolean(point && Number.isFinite(Number(point.lat)) && Number.isFinite(Number(point.lon)));
+}
+
+function cleanGeoPoints(points) {
+  return Array.isArray(points) ? points.filter(isValidGeoPoint) : [];
+}
+
 function sameGeoPoint(a, b) {
-  return Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lon - b.lon) < 1e-7;
+  if (!isValidGeoPoint(a) || !isValidGeoPoint(b)) return false;
+  return Math.abs(Number(a.lat) - Number(b.lat)) < 1e-7 &&
+    Math.abs(Number(a.lon) - Number(b.lon)) < 1e-7;
 }
 
 function stitchOuterRings(relation) {
-  const pending = (relation.members || [])
-    .filter(member => member.type === 'way' && (!member.role || member.role === 'outer') &&
-      Array.isArray(member.geometry) && member.geometry.length >= 2)
-    .map(member => member.geometry.slice());
+  const pending = (Array.isArray(relation?.members) ? relation.members : [])
+    .filter(member => member && member.type === 'way' && (!member.role || member.role === 'outer') &&
+      Array.isArray(member.geometry))
+    .map(member => cleanGeoPoints(member.geometry))
+    .filter(geometry => geometry.length >= 2)
+    .map(geometry => geometry.slice());
   const rings = [];
 
   while (pending.length) {
@@ -349,9 +361,12 @@ export class CityWorld {
         if (!Array.isArray(json.elements)) throw new Error('server response had no map elements array');
         const ways = json.elements.filter(element =>
           element && element.type === 'way' && element.tags && Array.isArray(element.geometry)
-        );
+        ).map(element => ({
+          ...element,
+          geometry: cleanGeoPoints(element.geometry)
+        })).filter(element => element.geometry.length >= 2);
         const relations = dataKind === 'buildings' ? json.elements.filter(element =>
-          element && element.type === 'relation' && element.tags &&
+          element && element.type === 'relation' && element.tags && Array.isArray(element.members) &&
           (element.tags.building || /^(school|college|university)$/.test(element.tags.amenity || '') || element.tags.landuse === 'education')
         ) : [];
         const schoolNodes = dataKind === 'buildings' ? json.elements.filter(element =>
@@ -506,7 +521,9 @@ export class CityWorld {
 
     for (const way of ways) {
       if (segmentTotal >= 3200) break;
-      const points = way.geometry.map(point => localPoint(point.lat, point.lon, this.origin));
+      const validGeometry = cleanGeoPoints(way?.geometry);
+      if (validGeometry.length < 2) continue;
+      const points = validGeometry.map(point => localPoint(Number(point.lat), Number(point.lon), this.origin));
       const width = ROAD_WIDTH[way.tags.highway] || 6;
       for (let i = 0; i < points.length - 1; i++) {
         const a = points[i], b = points[i + 1];
@@ -581,7 +598,9 @@ export class CityWorld {
 
     for (const way of ways) {
       if (built >= 850 || !Array.isArray(way.geometry) || way.geometry.length < 4) continue;
-      let points = way.geometry.map(point => localPoint(point.lat, point.lon, this.origin));
+      const validGeometry = cleanGeoPoints(way?.geometry);
+      if (validGeometry.length < 4) continue;
+      let points = validGeometry.map(point => localPoint(Number(point.lat), Number(point.lon), this.origin));
       // Keep detailed school and campus outlines, but remove near-duplicate vertices.
       const simplified = [];
       for (const point of points) {
