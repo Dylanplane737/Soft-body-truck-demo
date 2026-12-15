@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#111a23">
-  <title>Dylan Drive</title>
+  <title>Dylan.Earth</title>
   <link rel="stylesheet" href="./styles.css">
   <script type="importmap">
   {
@@ -16,12 +16,12 @@
   </script>
 </head>
 <body>
-  <canvas id="game" aria-label="Dylan Drive 3D driving game"></canvas>
+  <canvas id="game" aria-label="Dylan.Earth 3D driving game"></canvas>
 
   <header class="topbar panel">
-    <a class="brand" href="./" aria-label="Dylan Drive home">
+    <a class="brand" href="./" aria-label="Dylan.Earth home">
       <span class="brand-mark">DD</span>
-      <span><strong>DYLAN DRIVE</strong><small>REAL-WORLD DRIVING</small></span>
+      <span><strong>DYLAN.EARTH</strong><small>REAL-WORLD DRIVING</small></span>
     </a>
     <form id="city-search" class="search">
       <label class="sr-only" for="city-query">Search for a city</label>
@@ -65,6 +65,21 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="attribution">Map data © OpenStreetMap contributors</div>
-  <script type="module" src="./src/main.js"></script>
+  <script type="module">
+    try {
+      await import("./src/main.js");
+    } catch (error) {
+      console.error("Dylan.Earth failed to start:", error);
+      document.getElementById("loading-title").textContent = "Dylan.Earth could not start";
+      document.getElementById("loading-message").textContent =
+        "A required 3D or physics module failed to load. Check the internet connection, then reload. Details: " +
+        (error && error.message ? error.message : String(error));
+      document.querySelector(".progress").classList.add("hidden");
+      document.getElementById("load-city").disabled = false;
+      document.getElementById("retry-load").classList.remove("hidden");
+      document.getElementById("retry-load").textContent = "Reload Dylan.Earth";
+      document.getElementById("retry-load").onclick = () => location.reload();
+    }
+  </script>
 </body>
 </html>
