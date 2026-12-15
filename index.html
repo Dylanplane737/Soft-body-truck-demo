@@ -22,7 +22,7 @@
   <header class="topbar panel">
     <a class="brand" href="./" aria-label="Dylan.Earth home">
       <span class="brand-mark">DD</span>
-      <span><strong>DYLAN.EARTH</strong><small>REAL-WORLD DRIVING · 0.6.3</small></span>
+      <span><strong>DYLAN.EARTH</strong><small>REAL-WORLD DRIVING · 0.7.0</small></span>
     </a>
     <form id="city-search" class="search">
       <label class="sr-only" for="city-query">Search for a city</label>
@@ -71,9 +71,9 @@
 
   <div class="map-overlay hidden" id="map-overlay">
     <section class="map-card panel" role="dialog" aria-modal="true" aria-labelledby="map-title">
-      <header class="map-header"><div><strong id="map-title">WORLD MAP</strong><p>Click anywhere on the map, then teleport to load that area.</p></div><button id="close-map" type="button" aria-label="Close map">✕</button></header>
+      <header class="map-header"><div><strong id="map-title">WORLD MAP</strong><p>Choose a destination. Nearby streets stream into the same continuous world.</p></div><button id="close-map" type="button" aria-label="Close map">✕</button></header>
       <div id="location-map" aria-label="Interactive OpenStreetMap"></div>
-      <footer class="map-footer"><span id="map-selection">Select a destination on the map</span><button id="teleport-map" class="primary" type="button" disabled>Teleport here</button></footer>
+      <footer class="map-footer"><span id="map-selection">Select a destination on the map</span><button id="teleport-map" class="primary" type="button" disabled>Go here</button></footer>
     </section>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -104,7 +104,7 @@
       }
 
       try {
-        await import("./src/main-v063-fix.js");
+        await import("./src/main-v070.js");
       } catch (error) {
         console.error("Dylan.Earth failed to start:", error);
         title.textContent = "Dylan.Earth could not start";
