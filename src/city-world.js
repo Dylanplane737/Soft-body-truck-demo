@@ -129,7 +129,7 @@ export class CityWorld {
     let buildings = [];
     try {
       onStatus('Loading building footprints', 'Searching a wider area for buildings, schools, and multipolygon footprints…');
-      const radius = 760;
+      const radius = 1100;
       const latDelta = radius / 111320;
       const lonDelta = radius / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
       const south = lat - latDelta, north = lat + latDelta;
@@ -142,8 +142,8 @@ export class CityWorld {
         'relation(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university)$"];' +
         'way(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
         'relation(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
-        ');out geom(' + bbox + ') 1100;';
-      buildings = await this.fetchWays(buildingQuery, lat, lon, onStatus, 'buildings', 3);
+        ');out geom(' + bbox + ') 1500;';
+      buildings = await this.fetchWays(buildingQuery, lat, lon, onStatus, 'buildings', 3, true);
     } catch (error) {
       console.warn('Building footprints unavailable; continuing with roads:', error);
       onStatus('Finishing the city', 'Roads are ready. Building data was unavailable from the map servers.');
@@ -378,8 +378,11 @@ export class CityWorld {
     this.group.traverse(object => {
       if (object.geometry) object.geometry.dispose();
       if (object.material) {
-        if (Array.isArray(object.material)) object.material.forEach(material => material.dispose());
-        else object.material.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach(material => {
+          if (material.map) material.map.dispose();
+          material.dispose();
+        });
       }
     });
     this.scene.remove(this.group);
@@ -629,7 +632,7 @@ export class CityWorld {
         try { roofMaterial = new THREE.MeshStandardMaterial({ color: rawRoofColor, roughness: 0.92, side: THREE.DoubleSide }); }
         catch (error) { console.warn('Ignoring unsupported roof colour:', rawRoofColor); }
       } else {
-        roofMaterial = new THREE.MeshStandardMaterial({ color: BUILDING_COLORS[paletteIndex] * 0.82, roughness: 0.96, side: THREE.DoubleSide });
+        roofMaterial = new THREE.MeshStandardMaterial({ color: new THREE.Color(BUILDING_COLORS[paletteIndex]).multiplyScalar(0.82), roughness: 0.96, side: THREE.DoubleSide });
       }
       const mesh = new THREE.Mesh(geometry, wallMaterial);
       mesh.position.y = 0;
