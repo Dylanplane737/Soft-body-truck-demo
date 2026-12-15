@@ -1006,12 +1006,12 @@ export class CityWorld {
       new THREE.MeshStandardMaterial({ color: 0x637b5b, roughness: 1 })
     );
     support.rotation.x = -Math.PI / 2;
-    support.position.y = -1.5;
+    support.position.y = -0.05;
     this.group.add(support);
     const supportBody = this.addFixedBody();
     this.physics.createCollider(
-      this.RAPIER.ColliderDesc.cuboid(8000, 1.45, 8000)
-        .setTranslation(0, -1.5, 0).setFriction(1),
+      this.RAPIER.ColliderDesc.cuboid(8000, 0.22, 8000)
+        .setTranslation(0, -0.27, 0).setFriction(1),
       supportBody
     );
   }
