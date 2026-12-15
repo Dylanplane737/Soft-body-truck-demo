@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.6.0** adds more recognizable homes and roofs, yard and park trees, mapped parking lots, and distinct worship-site buildings.
+A browser-based, real-world driving simulator. Version **0.6.1** fits pitched roofs to each mapped house footprint and replaces oversized building bounding-box collision with footprint-matched mesh collision.
 
 ## Open the game
 
@@ -31,6 +31,13 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** open the world map, click a destination, then choose **Teleport here**
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.6.1 scope: roof fit and accurate building collisions
+
+- Generate each pitched roof from the actual mapped footprint, split along a ridge aligned to the footprint's longest edge. Roof surfaces no longer use the larger world-axis-aligned bounding rectangle.
+- Remove the old axis-aligned cuboid collider for each building.
+- Build a combined static trimesh collider from the actual extruded building wall geometry. This preserves rotated and irregular outlines instead of blocking a large rectangular area around the building.
+- Keep roof geometry separate from wall collision so the vehicle is stopped by the house walls rather than an oversized roof box.
 
 ## 0.6.0 scope: more believable neighborhoods
 
