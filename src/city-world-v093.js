@@ -674,9 +674,11 @@ export class CityWorld {
     );
     const hasKecoughtanOutline = buildings.some(feature =>
       String(feature?.id) === '37854833' &&
-      /^(school|college|university|kindergarten)$/.test(String(feature?.tags?.amenity || '')) ||
-      (String(feature?.id) === '37854833' &&
-        (feature?.tags?.landuse === 'education' || feature?.tags?.education === 'school')) &&
+      (
+        /^(school|college|university|kindergarten)$/.test(String(feature?.tags?.amenity || '')) ||
+        feature?.tags?.landuse === 'education' ||
+        feature?.tags?.education === 'school'
+      ) &&
       cleanGeoPoints(feature.geometry).length >= 4 &&
       sameGeoPoint(feature.geometry[0], feature.geometry[feature.geometry.length - 1])
     );
