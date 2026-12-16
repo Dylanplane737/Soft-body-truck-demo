@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CityWorld } from './city-world-v100.js';
-import { PlayerCar } from './vehicle.js?v=0.10.0';
+import { PlayerCar } from './vehicle.js?v=0.10.1';
 import { TrafficSystem } from './traffic.js';
 
-const BUILD_VERSION = '0.10.0';
+const BUILD_VERSION = '0.10.1';
 const DEFAULT_LOCATION = {
   lat: '37.0299',
   lon: '-76.3452',
