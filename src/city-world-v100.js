@@ -631,11 +631,29 @@ export class CityWorld {
 
     this.loadPhase = 'Downloading roads';
     onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
-    const roads = await this.fetchWays(
-      '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 2200;',
-      lat, lon, onStatus, 'roads', 4, true
-    );
-    if (!roads.length) throw new Error('The map service returned no roads for this area. Try searching for a nearby city centre.');
+    let roads = [];
+    try {
+      roads = await this.fetchWays(
+        '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 2200;',
+        lat, lon, onStatus, 'roads', 4, true
+      );
+    } catch (overpassError) {
+      console.warn('All Overpass road endpoints failed; using OpenFreeMap transportation tiles:', overpassError);
+      onStatus('Using vector-tile road fallback',
+        'OpenStreetMap query servers are unavailable. Loading roads from OpenFreeMap vector tiles…');
+      try {
+        roads = await this.fetchVectorTileRoads(lat, lon, 1050, onStatus);
+      } catch (tileError) {
+        throw new Error('Road download failed. Overpass: ' +
+          (overpassError && overpassError.message ? overpassError.message : String(overpassError)) +
+          ' · OpenFreeMap vector tiles: ' +
+          (tileError && tileError.message ? tileError.message : String(tileError)));
+      }
+      if (!roads.length) {
+        throw new Error('Overpass servers were unavailable and OpenFreeMap returned no road lines for this area. Try a nearby city centre or reload later.');
+      }
+    }
+    if (!roads.length) throw new Error('The map services returned no roads for this area. Try searching for a nearby city centre.');
 
     this.loadPhase = 'Downloading building footprints';
     onStatus('Loading building footprints', 'Querying detailed OpenStreetMap footprints and OpenFreeMap vector tiles in parallel…');
@@ -897,7 +915,7 @@ export class CityWorld {
     return this.buildingTileTemplatePromise;
   }
 
-  async loadBuildingVectorTile(x, y, z, template) {
+  async loadVectorTile(x, y, z, template) {
     const key = z + '/' + x + '/' + y;
     if (this.buildingTileCache.has(key)) return this.buildingTileCache.get(key);
     if (this.buildingTilePending.has(key)) return this.buildingTilePending.get(key);
@@ -924,15 +942,18 @@ export class CityWorld {
       worker.onmessage = event => {
         const data = event.data || {};
         if (data.error) finish(reject, new Error(data.error));
-        else finish(resolve, Array.isArray(data.features) ? data.features : []);
+        else finish(resolve, {
+          features: Array.isArray(data.features) ? data.features : [],
+          roads: Array.isArray(data.roads) ? data.roads : []
+        });
       };
-      worker.onerror = event => finish(reject, new Error(event.message || 'Building tile worker failed.'));
+      worker.onerror = event => finish(reject, new Error(event.message || 'Vector tile worker failed.'));
       worker.postMessage({ url, x, y, z });
     });
 
     this.buildingTilePending.set(key, task);
-    task.then(features => {
-      this.buildingTileCache.set(key, features);
+    task.then(tileData => {
+      this.buildingTileCache.set(key, tileData);
       while (this.buildingTileCache.size > 48) {
         this.buildingTileCache.delete(this.buildingTileCache.keys().next().value);
       }
@@ -944,7 +965,7 @@ export class CityWorld {
     return task;
   }
 
-  async fetchVectorTileBuildings(lat, lon, radius, onStatus = () => {}) {
+  async fetchVectorTileData(lat, lon, radius, onStatus = () => {}, label = 'map features') {
     const template = await this.getBuildingTileTemplate();
     const zoom = 14;
     const scale = 2 ** zoom;
@@ -969,10 +990,10 @@ export class CityWorld {
       for (let x = xMin; x <= xMax; x++) tiles.push({ x, y, z: zoom });
     }
     if (!tiles.length) return [];
-    if (tiles.length > 20) throw new Error('Building tile request exceeded the local-area safety limit.');
+    if (tiles.length > 20) throw new Error('Vector tile request exceeded the local-area safety limit.');
 
-    onStatus('Loading vector-tile buildings',
-      'Reading ' + tiles.length + ' OpenFreeMap building tiles and their footprint data…');
+    onStatus('Loading vector-tile ' + label,
+      'Reading ' + tiles.length + ' OpenFreeMap tiles for ' + label + '…');
 
     const results = new Array(tiles.length);
     let cursor = 0;
@@ -982,20 +1003,22 @@ export class CityWorld {
         const index = cursor++;
         const tile = tiles[index];
         try {
-          results[index] = await this.loadBuildingVectorTile(tile.x, tile.y, tile.z, template);
+          results[index] = await this.loadVectorTile(tile.x, tile.y, tile.z, template);
         } catch (error) {
-          console.warn('OpenFreeMap building tile failed (' + tile.z + '/' + tile.x + '/' + tile.y + '):', error);
-          results[index] = [];
+          console.warn('OpenFreeMap vector tile failed (' + tile.z + '/' + tile.x + '/' + tile.y + '):', error);
+          results[index] = { features: [], roads: [] };
         }
       }
     }));
+    return results;
+  }
 
-    const candidates = results.flat();
+  filterVectorFeaturesToRadius(features, lat, lon, radius, minimumPoints = 2) {
     const withinRadius = [];
     const originCos = Math.max(0.2, Math.cos(lat * Math.PI / 180));
-    for (const feature of candidates) {
+    for (const feature of features || []) {
       const points = cleanGeoPoints(feature?.geometry);
-      if (points.length < 4) continue;
+      if (points.length < minimumPoints) continue;
       let meanLat = 0, meanLon = 0;
       for (const point of points) {
         meanLat += Number(point.lat);
@@ -1007,6 +1030,19 @@ export class CityWorld {
       const dz = (lat - meanLat) * 111320;
       if (Math.hypot(dx, dz) <= radius * 1.55) withinRadius.push(feature);
     }
+    return withinRadius;
+  }
+
+  async fetchVectorTileRoads(lat, lon, radius, onStatus = () => {}) {
+    const tiles = await this.fetchVectorTileData(lat, lon, radius, onStatus, 'road network');
+    const candidates = tiles.flatMap(tile => tile.roads || []);
+    return this.filterVectorFeaturesToRadius(candidates, lat, lon, radius, 2);
+  }
+
+  async fetchVectorTileBuildings(lat, lon, radius, onStatus = () => {}) {
+    const tiles = await this.fetchVectorTileData(lat, lon, radius, onStatus, 'building footprints');
+    const candidates = tiles.flatMap(tile => tile.features || []);
+    const withinRadius = this.filterVectorFeaturesToRadius(candidates, lat, lon, radius, 4);
     return this.mergeBuildingFeatures([], withinRadius);
   }
 
