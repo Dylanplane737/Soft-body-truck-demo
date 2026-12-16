@@ -2605,7 +2605,7 @@ export class CityWorld {
         'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["amenity"="place_of_worship"];' +
         'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["man_made"="street_lamp"];' +
         'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["highway"~"^(traffic_signals|stop|give_way)$"];' +
-        'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["traffic_sign"];'
+        'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["traffic_sign"];' +
         ');out geom 1600;';
 
       if (generation !== this.streamGeneration || !this.streamActive) return null;
