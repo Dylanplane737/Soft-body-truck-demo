@@ -1,4 +1,4 @@
-# Dylan.Earth
+A browser-based, real-world driving simulator. Version **0.9.4 Performance Patch** reduces GPU load while keeping the established 0.9.3 OpenStreetMap/Overpass world and progressive streaming design.
 
 A browser-based, real-world driving simulator. Version **0.9.4** adds a coordinate-anchored Kecoughtan campus fallback that does not rely on a complete OpenStreetMap campus outline, and a more pulled-back chase camera. It retains the 0.9.3 Overpass map engine and progressive loading.
 
@@ -32,16 +32,16 @@ Then open [http://localhost:8000](http://localhost:8000).
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
-## 0.9.4 scope: mapped campus geometry and camera polish
+## 0.9.4 scope: performance only
 
-- Keep the 0.9.3 OpenStreetMap/Overpass loader, progressive map cells, road geometry, mapped building footprints, water, parks, parking, terrain, and vehicle physics.
-- Remove the inaccurate hand-built Kecoughtan proxy blocks and the synthetic rectangular campus boundary. A school POI coordinate is not a surveyed building footprint or campus boundary and must not be used to invent map geometry.
-- Render Kecoughtan using its actual OpenStreetMap campus outline and building footprints when available. Preserve the real mapped outlines and positions; do not put a model over nearby parking.
-- Center the default start on the published 522 Woodland Road address coordinates rather than the broader school POI label.
-- Retain the pulled-back chase camera that moves farther back and higher with vehicle speed.
-- Use versioned module filenames so browsers do not reuse an earlier placeholder-campus script.
+- Keep the 0.9.3 OpenStreetMap/Overpass map loader, road geometry, regular buildings, parking, parks, water, terrain, Rapier vehicle physics, and progressive streaming design.
+- Remove the Kecoughtan-only hard-coded campus-way lookup. Generic mapped school features still render like other mapped buildings; there is no school-specific proxy or reconstruction.
+- Start in Hampton, Virginia rather than targeting the school.
+- Reduce the renderer pixel-ratio cap to 1.1 on initial load and resize, disable multisample antialiasing, and reduce the directional shadow map from 2048 to 1024.
+- Disable shadow casting and receiving on the three instanced vegetation batches to reduce the cost of each streamed area.
+- Return the chase camera to the normal 0.9.3 follow distance. No vehicle physics or streaming dimensions are changed.
 
-No school buildings or campus boundaries are fabricated when OpenStreetMap footprints are missing. Accuracy depends on the mapped geometry available for the school site.
+This is a conservative rendering-performance patch, not a new map engine. Performance can still vary with browser, GPU, and map-data density.
 
 ## 0.9.3 scope: Kecoughtan campus recognition
 
