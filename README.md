@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.9.2** repairs school and worship-site footprints, restores long road segments, smooths sharp road bends, and makes progressive road loading more reliable.
+A browser-based, real-world driving simulator. Version **0.9.3** corrects Kecoughtan campus recognition so its school fallback can render when the map outline has incomplete or unexpected tags; it retains the 0.9.2 road and worship-site fixes.
 
 ## Open the game
 
@@ -31,6 +31,12 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.9.3 scope: Kecoughtan campus recognition
+
+- Do not treat the Kecoughtan outline as a valid school campus based only on its OSM ID and closed geometry. Require education tags before suppressing the known fallback polygon.
+- Recognize OpenStreetMap way 37854833 as the Kecoughtan campus outline inside the building renderer, even when its tags are incomplete.
+- Allow the campus fallback model to render from that recognized outline, while retaining the 0.9.2 road, school-point, and worship-site fixes.
 
 ## 0.9.2 scope: schools, churches, and reliable roads
 
