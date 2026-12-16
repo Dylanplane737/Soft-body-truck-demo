@@ -484,6 +484,8 @@ export class CityWorld {
     this.terrainCache = new Map();
     this.lastTerrainRequestAt = 0;
     this.loadPhase = 'Not started';
+    this.supportGround = null;
+    this.supportBody = null;
     this.streamChunks = new Map();
     this.streamSeenIds = new Set();
     this.streamPending = new Map();
@@ -940,6 +942,8 @@ export class CityWorld {
   }
 
   addGround(terrain = null) {
+    this.supportGround = null;
+    this.supportBody = null;
     if (!terrain) {
       const ground = new THREE.Mesh(
         new THREE.PlaneGeometry(16000, 16000),
@@ -954,6 +958,8 @@ export class CityWorld {
         this.RAPIER.ColliderDesc.cuboid(8000, 0.22, 8000).setTranslation(0, -0.25, 0).setFriction(1),
         body
       );
+      this.supportGround = ground;
+      this.supportBody = body;
       return;
     }
 
@@ -1019,6 +1025,16 @@ export class CityWorld {
         .setTranslation(0, -0.27, 0).setFriction(1),
       supportBody
     );
+    this.supportGround = support;
+    this.supportBody = supportBody;
+  }
+
+  updateGroundSupport(x, z) {
+    if (!this.supportGround || !this.supportBody || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    this.supportGround.position.x = x;
+    this.supportGround.position.z = z;
+    const current = this.supportBody.translation();
+    this.supportBody.setTranslation({ x, y: current.y, z }, true);
   }
 
   addRoads(ways) {
