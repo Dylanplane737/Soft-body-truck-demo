@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.9.4** improves the Kecoughtan school fallback with a multi-building campus layout and a visible school sign, and gives the chase camera more distance at higher speeds. It retains the 0.9.3 Overpass map engine and progressive loading.
+A browser-based, real-world driving simulator. Version **0.9.4** adds a coordinate-anchored Kecoughtan campus fallback that does not rely on a complete OpenStreetMap campus outline, and a more pulled-back chase camera. It retains the 0.9.3 Overpass map engine and progressive loading.
 
 ## Open the game
 
@@ -32,15 +32,16 @@ Then open [http://localhost:8000](http://localhost:8000).
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
-## 0.9.4 scope: school campus and high-speed camera polish
+## 0.9.4 scope: Kecoughtan campus reliability and camera view
 
-- Keep the 0.9.3 OpenStreetMap/Overpass loader, progressive map cells, road geometry, building generation, water, parks, parking, terrain, and vehicle physics unchanged.
-- When mapped Kecoughtan campus building footprints are unavailable, render a small campus complex rather than a single plain box: main classroom building, classroom wing, gymnasium, and front office, fitted inside the available campus outline.
-- Add a visible Kecoughtan High School sign, facade windows, roof trim, and a separate collision shape for each fallback building.
-- Move the chase camera gradually farther back and slightly higher as speed increases, improving the forward view without changing vehicle handling.
-- Keep mapped school buildings in control whenever usable building footprints are present; the proxy remains a fallback, not a replacement for mapped structures.
+- Keep the 0.9.3 OpenStreetMap/Overpass loader, progressive map cells, road geometry, regular building generation, water, parks, parking, terrain, and vehicle physics.
+- Anchor the Kecoughtan fallback campus to its known geographic coordinates whenever the loaded area is within 2.2 km. It no longer requires a complete or tagged OpenStreetMap campus outline to place the buildings.
+- Render separate main classroom, west classroom, science, gymnasium, and front-office blocks with windows, roof trim, entry glass, a labeled school sign, and individual collision shapes.
+- Add the fallback when fewer than two mapped primary campus buildings are available, rather than suppressing it after finding a single footprint.
+- Pull the chase camera farther back and higher from the initial spawn, with additional movement as speed increases.
+- Use a new versioned module URL for the patch so browsers do not keep using the earlier 0.9.4 school renderer from cache.
 
-The fallback campus is a visual proxy, not a surveyed recreation of the real building layout. Its placement is constrained to the available campus polygon. Roads, sidewalks, bridges, coastline, and terrain continue to use the existing 0.9.3 map-data pipeline.
+The fallback campus is a visible proxy, not a surveyed recreation of the real building layout. All map loading and road/terrain generation continue to use the existing 0.9.3 data pipeline.
 
 ## 0.9.3 scope: Kecoughtan campus recognition
 
