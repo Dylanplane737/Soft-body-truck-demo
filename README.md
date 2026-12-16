@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **1.0** replaces the old Overpass-first city loader with a vector-tile map pipeline inspired by publicly described real-world driving-map architectures. It builds the 3D city from OpenFreeMap vector tiles, samples Mapterhorn terrain, supplements sparse building coverage with Microsoft Planetary Computer footprints, and uses the same tile pipeline for nearby streamed areas.
+A browser-based, real-world driving simulator. Version **1.0.2** uses a hybrid map loader: complete OpenStreetMap geometry for the starting area and vector tiles for the broader streamed world inspired by publicly described real-world driving-map architectures. It builds the 3D city from OpenFreeMap vector tiles, samples Mapterhorn terrain, supplements sparse building coverage with Microsoft Planetary Computer footprints, and uses the same tile pipeline for nearby streamed areas.
 
 ## Open the game
 
@@ -31,6 +31,16 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 1.0.2 scope: reliable complete starting area
+
+- Restore complete OpenStreetMap road, building, school, and neighborhood geometry as the first-area reliability source. A small or clipped vector-tile result is no longer treated as a complete starting neighborhood.
+- Keep OpenFreeMap vector tiles and Microsoft footprints as fallback data, and use the tile pipeline for progressive streamed areas.
+- Treat only the `transportation` layer as road geometry. The `transportation_name` layer is for highway labels and is not extruded as a second road network.
+- Expand the understood OpenMapTiles transportation classes for minor roads, paths, pedestrian ways, and raceways.
+- Preserve the Kecoughtan school fallback and the existing driving, collision, terrain, and surface renderers.
+
+This is a stability release: the starting area prioritizes complete drivable geometry over a partial tile-only result. Vector tiles remain part of the progressive world system while their coverage and decoding are refined.
 
 ## 1.0.1 scope: complete sparse vector-tile coverage
 
