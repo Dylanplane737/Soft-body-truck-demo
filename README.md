@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.8.0** keeps the stable 0.6.3 city and map generator, adding a visual pass for textured roads, sidewalks, curbs, buildings, roofs, green spaces, and dynamic soft shadows.
+A browser-based, real-world driving simulator. Version **0.9.0** keeps the stable city renderer, adds a dedicated Kecoughtan High School start area, and improves road joins and shared texture alignment.
 
 ## Open the game
 
@@ -31,6 +31,17 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.9.0 scope: school campus and cleaner road joins
+
+- Start Hampton's default world at Kecoughtan High School, using its mapped OpenStreetMap school-area way (OSM way 37854833) so the school is inside the actual loaded map radius.
+- Explicitly include that campus outline in the school-area query when the selected origin is near it.
+- Render the mapped school grounds and label. When the campus outline exists but no interior building footprints are available, add a clearly identifiable low-rise school proxy with windows and a collision body rather than leaving an empty field.
+- Build road and sidewalk edges with bounded miter joins along each mapped way, rather than overlapping independent rectangles at every bend.
+- Align asphalt, curb, and sidewalk texture coordinates to world position so crossings and connected road segments share one consistent texture phase.
+- Preserve the existing mapped road queries, lane markings, road collision segments, parking lots, parks, water and terrain generation.
+
+The fallback school structure is a generic visual proxy, not a surveyed reconstruction of the actual building. Sidewalks remain visual-only. Crossings between separate mapped roads still share the same surface at a junction; this update specifically removes avoidable per-segment overlap and texture seams.
 
 ## 0.8.0 scope: more convincing Hampton streets and surfaces
 
