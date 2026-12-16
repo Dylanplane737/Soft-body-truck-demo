@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.7.0** adds progressive, continuous-world streaming around the player, mapped pedestrian crossings, and Hampton-focused neighborhood improvements. A follow-up hotfix disables experimental coastline fill and bridge deck lifting while road visibility is verified.
+A browser-based, real-world driving simulator. Version **0.7.1** restores the previously working 0.6.3 city renderer after regressions in the experimental 0.7.0 streaming build. Roads, road markings, parking lots, parks, buildings, and mapped water use the stable renderer again.
 
 ## Open the game
 
@@ -32,19 +32,14 @@ Then open [http://localhost:8000](http://localhost:8000).
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
-## 0.7.0 scope: continuous Hampton world and progressive loading
+## 0.7.1 scope: restore reliable roads and neighborhood surfaces
 
-- Keep one stable geographic origin while the player drives. The world is no longer limited to the first downloaded road radius.
-- Load surrounding 1.2 km map cells progressively as the car approaches them. Each cell requests nearby roads, building footprints, schools, parks, parking, trees, and mapped water features.
-- Keep the current cell and its eight neighbours as the active streaming area; remove distant streamed cells and their physics bodies to control memory use.
-- Start background area loading after the first playable Hampton area is ready. Nearby areas do not replace the existing scene or reset the vehicle.
-- Make the map's **Go here** action prepare a destination inside the existing world and move the car to a nearby mapped road instead of replacing the world.
-- Use mapped bridge tags to distinguish bridge road segments and keep their road mesh, lane markings, and collisions together. Bridge deck height is approximate; OSM bridge tags do not generally supply surveyed deck elevation. Render mapped OSM coastlines with water extending toward the sea side of the shoreline.
-- Draw zebra crossings only where OSM contains an explicitly marked pedestrian crossing node snapped close to an actual road segment. Do not invent streetlights, signals, or roadside objects.
-- Keep a large support ground centered under the player so the car does not drive off the original terrain tile while new map cells stream in.
-- Lower the renderer's maximum pixel ratio slightly to reduce fill cost on high-density displays.
+- Restore the exact 0.6.3 city-world renderer that previously displayed the mapped road network, lane markings, parking lots, parks, and water surfaces.
+- Remove the experimental 0.7.0 chunk-streaming and moving-support-ground path from the live entry point while it is reworked and tested.
+- Keep 0.6.3 school/campus footprints, residential buildings, roof fixes, mapped parking, trees, and water features.
+- Map destinations load as a new local area rather than extending one continuous streamed world.
 
-Progressive loading still depends on OpenStreetMap coverage and public map-server availability. The 0.7.0 chunk streamer uses one background worker and may briefly have fewer neighbouring areas ready if the player drives faster than map data can download. Experimental generated coastline strips and guessed bridge deck lifting are disabled in the hotfix because they were not safe to render over the existing road network. Elevation sampling is still limited to the initial area; streamed areas currently use the level support ground rather than independently sampled terrain.
+Progressive world streaming is postponed until it can be tested without affecting the existing road and neighborhood rendering.
 
 ## 0.6.3 scope: schools, road lanes, and water
 
