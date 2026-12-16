@@ -8,6 +8,8 @@ const ROAD_WIDTH = {
   secondary_link: 6, tertiary_link: 5.5, track: 4.2
 };
 const ROAD_TYPES = Object.keys(ROAD_WIDTH).join('|');
+const STREAM_CHUNK_METERS = 1200;
+const STREAM_QUERY_RADIUS = 850;
 const BUILDING_COLORS = [0xc5c1b7, 0xb7c2c8, 0xc9b79e, 0x969f9c, 0xd0cfc7, 0xaab3bd];
 
 function createSurfaceTexture(kind) {
