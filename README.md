@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.9.0** keeps the stable city renderer, adds a dedicated Kecoughtan High School start area, and improves road joins and shared texture alignment.
+A browser-based, real-world driving simulator. Version **0.9.1** keeps the 0.9.0 school and road geometry work, prevents transparent water surfaces from hiding road surfaces, and restores nearby-cell progressive loading while driving.
 
 ## Open the game
 
@@ -31,6 +31,17 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.9.1 scope: roads at water and progressive world loading
+
+- Water surfaces are transparent without writing to the depth buffer. A final road-and-marking pass is drawn after water, with normal depth testing retained so cars and buildings still appear in front.
+- Restore progressive map cells around the vehicle: 1.2 km cells, 850 m data requests, one worker at a time, and the current cell plus its eight neighbours kept available.
+- Build each new cell in an isolated temporary group and physics-body list, restore the primary world's geometry/collision references afterward, and deduplicate OpenStreetMap element IDs shared by overlapping queries.
+- Remove distant cells and their collision bodies after they leave the active neighbourhood; failed cells are held back briefly before retry.
+- Add a large moving ground-support surface under the car while it travels beyond the original terrain tile.
+- Preserve the 0.9.0 Kecoughtan High School start, school fallback model, mitered road joins, shared road textures, buildings, parking, parks, and water.
+
+Progressive cells still depend on public OpenStreetMap/Overpass availability. The initial mapped area loads first; neighbouring cells are fetched in the background as the vehicle moves. The support surface is a flat safety floor outside the sampled terrain tile, not detailed terrain.
 
 ## 0.9.0 scope: school campus and cleaner road joins
 
