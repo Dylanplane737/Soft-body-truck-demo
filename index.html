@@ -22,7 +22,7 @@
   <header class="topbar panel">
     <a class="brand" href="./" aria-label="Dylan.Earth home">
       <span class="brand-mark">DD</span>
-      <span><strong>DYLAN.EARTH</strong><small>REAL-WORLD DRIVING · 0.10.0 · OPEN WORLD</small></span>
+      <span><strong>DYLAN.EARTH</strong><small>REAL-WORLD DRIVING · 0.10.1 · OPEN WORLD</small></span>
     </a>
     <form id="city-search" class="search">
       <label class="sr-only" for="city-query">Search for a city</label>
@@ -106,7 +106,7 @@
       }
 
       try {
-        await import("./src/main-v100.js");
+        await import("./src/main-v100.js?v=0.10.1");
       } catch (error) {
         console.error("Dylan.Earth failed to start:", error);
         title.textContent = "Dylan.Earth could not start";
