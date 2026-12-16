@@ -1554,11 +1554,11 @@ export class CityWorld {
       const isResidential = !isShed && !isGarage && (isResidentialBuilding(tags) || inferredResidential);
       const isSmallOutbuilding = isShed || isGarage;
       const isChurch = isChurchBuilding(tags);
-      const isCampus = String(way.id) === '37854833' ||
+      const isCampus =
         /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
         /^(school|college|university|kindergarten)$/.test(buildingType) ||
         tags.landuse === 'education' || tags.education === 'school' || onSchoolCampus;
-      const isCampusOutline = String(way.id) === '37854833' ||
+      const isCampusOutline =
         /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
         tags.landuse === 'education' || tags.education === 'school';
       const isBuildingPart = Boolean(tags['building:part']) || buildingType === 'part';
