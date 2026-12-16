@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.7.1** restores the previously working 0.6.3 city renderer after regressions in the experimental 0.7.0 streaming build. Roads, road markings, parking lots, parks, buildings, and mapped water use the stable renderer again.
+A browser-based, real-world driving simulator. Version **0.8.0** keeps the stable 0.6.3 city and map generator, adding a visual pass for textured roads, sidewalks, curbs, buildings, roofs, green spaces, and dynamic soft shadows.
 
 ## Open the game
 
@@ -31,6 +31,16 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.8.0 scope: more convincing Hampton streets and surfaces
+
+- Keep the stable 0.6.3 road, building, parking, park, water, and terrain generation; this release does not change map queries, road colliders, building footprints, or vehicle physics.
+- Add tiled procedural surface maps for asphalt, concrete, grass, building facades, and roof shingles, with world-scale UVs so textures do not stretch across whole neighborhoods.
+- Add decorative raised curbs and concrete sidewalk strips along ordinary mapped streets. OSM sidewalk tags can suppress or limit the generated sides; motorway and track classes are excluded.
+- Enable a sun-following directional light with a soft shadow map. Buildings, roofs, trees, and the vehicle cast shadows; streets, sidewalks, parking, terrain, and parks receive them.
+- Reduce the render pixel-ratio cap slightly to make the additional shadow pass less demanding on integrated graphics.
+
+The sidewalks are visual-only and do not add vehicle colliders. Their placement is estimated from road edges rather than sourced from surveyed sidewalk polygons. Textures are procedural and do not represent photographed materials.
 
 ## 0.7.1 scope: restore reliable roads and neighborhood surfaces
 
