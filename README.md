@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **1.0.3** restores the proven Overpass-based city engine from the 0.9.3 line for the initial area and nearby streaming. The 1.0 vector-tile-only starting-area experiment is no longer the active renderer. OpenFreeMap/terrain experiments remain archived in versioned source files while the classic roads-and-buildings path is the live default. Version **1.0.2** uses a hybrid map loader: complete OpenStreetMap geometry for the starting area and vector tiles for the broader streamed world inspired by publicly described real-world driving-map architectures. It builds the 3D city from OpenFreeMap vector tiles, samples Mapterhorn terrain, supplements sparse building coverage with Microsoft Planetary Computer footprints, and uses the same tile pipeline for nearby streamed areas.
+A browser-based, real-world driving simulator. The active demo restores the proven **0.8.0 stable renderer**, based on the earlier 0.6.3 city engine. It uses the original OpenStreetMap/Overpass geometry pipeline for roads, buildings, school footprints, parking, parks, water, and terrain. The later vector-tile and progressive-streaming experiments are not loaded by the demo. Version **1.0.2** uses a hybrid map loader: complete OpenStreetMap geometry for the starting area and vector tiles for the broader streamed world inspired by publicly described real-world driving-map architectures. It builds the 3D city from OpenFreeMap vector tiles, samples Mapterhorn terrain, supplements sparse building coverage with Microsoft Planetary Computer footprints, and uses the same tile pipeline for nearby streamed areas.
 
 ## Open the game
 
@@ -31,6 +31,12 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## Active demo build: 0.8.0 stable renderer
+
+The live page deliberately loads `src/main-v080.js` and `src/city-world-v080.js`. This restores the last pre-0.9 renderer that retained the stable 0.6.3 road, building, parking, parks, water, and terrain generation. The default start is Hampton, Virginia, as in the original 0.8.0 release.
+
+Newer 0.9 and 1.0 modules remain in the repository for reference but are not part of the live demo.
 
 ## 1.0.3 scope: restore the classic map engine
 
