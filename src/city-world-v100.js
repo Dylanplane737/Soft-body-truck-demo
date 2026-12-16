@@ -1,6 +1,4 @@
 import * as THREE from 'three';
-import { VectorTile } from 'https://esm.sh/@mapbox/vector-tile@2.0.4';
-import Pbf from 'https://esm.sh/pbf@4.0.1';
 
 const ROAD_WIDTH = {
   motorway: 15, trunk: 13, primary: 11, secondary: 9,
@@ -12,13 +10,6 @@ const ROAD_WIDTH = {
 const ROAD_TYPES = Object.keys(ROAD_WIDTH).join('|');
 const STREAM_CHUNK_METERS = 1200;
 const STREAM_QUERY_RADIUS = 850;
-const MAP_LOAD_RADIUS = 1450;
-const MAP_VECTOR_ZOOM = 14;
-const MICROSOFT_BUILDING_ZOOM = 13;
-const TERRAIN_ZOOM = 14;
-const OPENFREEMAP_TILE_URL = 'https://tiles.openfreemap.org/planet/latest';
-const OPENFREEMAP_BACKUP_URL = 'https://tiles.openfreemap.org/backup_planet/latest';
-const MICROSOFT_BUILDING_TILE_URL = 'https://planetarycomputer.microsoft.com/api/data/v1/vector/collections/ms-buildings/tilesets/global-footprints/tiles';
 const BUILDING_COLORS = [0xc5c1b7, 0xb7c2c8, 0xc9b79e, 0x969f9c, 0xd0cfc7, 0xaab3bd];
 
 function createSurfaceTexture(kind) {
@@ -571,6 +562,7 @@ export class CityWorld {
     this.scene.add(this.group);
     this.staticBodies = [];
     this.roadSegments = [];
+    this.roadPaths = [];
     this.origin = null;
     this.label = '';
     this.roadCount = 0;
@@ -586,9 +578,9 @@ export class CityWorld {
     this.parkingPolygons = [];
     this.placeCache = new Map();
     this.terrainCache = new Map();
-    this.terrainTileCache = new Map();
-    this.mapTileCache = new Map();
-    this.microsoftTileCache = new Map();
+    this.buildingTileCache = new Map();
+    this.buildingTilePending = new Map();
+    this.buildingTileTemplatePromise = null;
     this.lastTerrainRequestAt = 0;
     this.loadPhase = 'Not started';
     this.supportGround = null;
@@ -637,25 +629,90 @@ export class CityWorld {
     }
     const displayName = (place.display_name || 'selected location').split(',').slice(0, 3).join(',');
 
-    this.loadPhase = 'Downloading OpenFreeMap vector tiles';
-    onStatus('Loading real-world vector tiles', 'Collecting nearby roads, buildings, waterways, parks, and land use from OpenFreeMap…');
-    const mapData = await this.fetchMapTiles(lat, lon, onStatus, MAP_LOAD_RADIUS, true);
-    const roads = mapData.roads;
-    const buildings = mapData.buildings;
-    const surfaceFeatures = mapData.features;
-    if (!roads.length) {
-      const layers = mapData.layers.length ? ' Layers received: ' + mapData.layers.join(', ') + '.' : '';
-      throw new Error('OpenFreeMap did not return usable road geometry for this area.' + layers + ' Try a nearby street or city centre.');
+    this.loadPhase = 'Downloading roads';
+    onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
+    const roads = await this.fetchWays(
+      '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 2200;',
+      lat, lon, onStatus, 'roads', 4, true
+    );
+    if (!roads.length) throw new Error('The map service returned no roads for this area. Try searching for a nearby city centre.');
+
+    let buildings = [];
+    try {
+      this.loadPhase = 'Downloading buildings and school footprints';
+      onStatus('Loading building footprints', 'Searching a wider area for buildings, schools, and multipolygon footprints…');
+      const radius = 1350;
+      const latDelta = radius / 111320;
+      const lonDelta = radius / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+      const south = lat - latDelta;
+      const north = lat + latDelta;
+      const west = lon - lonDelta;
+      const east = lon + lonDelta;
+      const bbox = [south, west, north, east].map(value => value.toFixed(6)).join(',');
+      const buildingQuery = '[out:json][timeout:25];(' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["building:part"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["building:part"];' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
+        'way(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
+        'relation(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
+        'node(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
+        ');out geom(' + bbox + ') 2400;';
+      buildings = await this.fetchWays(buildingQuery, lat, lon, onStatus, 'buildings', 3, true);
+    } catch (error) {
+      console.warn('Building footprints unavailable; continuing with roads:', error);
+      onStatus('Finishing the city', 'Roads are ready. Building data was unavailable from the map servers.');
+    }
+    try {
+      this.loadPhase = 'Loading OpenFreeMap vector-tile building footprints';
+      const vectorBuildings = await this.fetchVectorTileBuildings(lat, lon, 1350, onStatus);
+      buildings = this.mergeBuildingFeatures(buildings, vectorBuildings);
+    } catch (error) {
+      console.warn('OpenFreeMap building tiles unavailable; keeping Overpass buildings:', error);
+    }
+
+    // Do not synthesize a school boundary from a POI coordinate. Keep the
+    // OSM campus way and mapped building footprints as the only geometry.
+
+    let surfaceFeatures = [];
+    try {
+      this.loadPhase = 'Downloading parks, parking, trees, and worship sites';
+      onStatus('Adding neighborhood details', 'Looking for water, parks, trees, parking areas, and churches…');
+      const featureQuery = '[out:json][timeout:22];(' +
+        'way(around:1100,' + lat + ',' + lon + ')["amenity"~"^(parking|place_of_worship)$"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["amenity"~"^(parking|place_of_worship)$"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["parking"="surface"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["parking"="surface"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["leisure"~"^(park|garden)$"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["leisure"~"^(park|garden)$"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["landuse"~"^(forest|grass|meadow|village_green|recreation_ground|reservoir)$"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["landuse"~"^(forest|grass|meadow|village_green|recreation_ground|reservoir)$"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["natural"~"^(wood|tree_row|water)$"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["natural"~"^(wood|water)$"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["waterway"~"^(river|canal|stream|ditch|riverbank)$"];' +
+        'relation(around:1100,' + lat + ',' + lon + ')["waterway"="riverbank"];' +
+        'way(around:1100,' + lat + ',' + lon + ')["water"~"^(lake|pond|reservoir|basin)$"];' +
+        'node(around:1100,' + lat + ',' + lon + ')["natural"="tree"];' +
+        'node(around:1100,' + lat + ',' + lon + ')["amenity"="place_of_worship"];' +
+        'node(around:1100,' + lat + ',' + lon + ')["man_made"="street_lamp"];' +
+        'node(around:1100,' + lat + ',' + lon + ')["highway"~"^(traffic_signals|stop|give_way)$"];' +
+        'node(around:1100,' + lat + ',' + lon + ')["traffic_sign"];' +
+        ');out geom 2400;';
+      surfaceFeatures = await this.fetchWays(featureQuery, lat, lon, onStatus, 'features', 2, false);
+    } catch (error) {
+      console.warn('Neighborhood features unavailable; continuing without optional water, parks, parking, and trees:', error);
     }
 
     let terrain = null;
     try {
-      this.loadPhase = 'Downloading Mapterhorn terrain tiles';
-      onStatus('Sampling real terrain', 'Loading Mapterhorn elevation tiles, with AWS Terrain Tiles as a fallback…');
+      this.loadPhase = 'Downloading elevation samples';
+      onStatus('Sampling real terrain', 'Downloading elevation samples for the surrounding landscape…');
       terrain = await this.fetchTerrain(lat, lon);
     } catch (error) {
-      console.warn('Terrain tile sources unavailable; using a flat fallback:', error);
-      onStatus('Finishing the landscape', 'Elevation tiles were unavailable, so this area will use level ground.');
+      console.warn('Terrain elevation unavailable; using a flat fallback:', error);
+      onStatus('Finishing the landscape', 'Elevation data was unavailable, so this area will use level ground.');
     }
 
     this.loadPhase = 'Building road geometry';
@@ -663,6 +720,7 @@ export class CityWorld {
     this.origin = { lat, lon };
     this.label = place.display_name || displayName;
     this.roadSegments = [];
+    this.roadPaths = [];
     this.roadCount = roads.length;
     this.buildingCount = 0;
     this.treeCount = 0;
@@ -699,6 +757,7 @@ export class CityWorld {
       this.treeCount = 0;
     }
     this.addRoadOverlay();
+    this.addRoadFurniture(this.roadPaths,surfaceFeatures,terrain);
     this.loadPhase = 'Building terrain collider';
     this.addGround(terrain);
     this.group.traverse(object => {
@@ -726,550 +785,52 @@ export class CityWorld {
     };
   }
 
-  tileRange(lat, lon, radiusMeters, zoom) {
-    const n = 2 ** zoom;
-    const cosine = Math.max(0.2, Math.cos(Number(lat) * Math.PI / 180));
-    const north = Number(lat) + radiusMeters / 111320;
-    const south = Number(lat) - radiusMeters / 111320;
-    const west = Number(lon) - radiusMeters / (111320 * cosine);
-    const east = Number(lon) + radiusMeters / (111320 * cosine);
-    const toX = value => (value + 180) / 360 * n;
-    const toY = value => {
-      const safe = THREE.MathUtils.clamp(value, -85.05112878, 85.05112878) * Math.PI / 180;
-      return (1 - Math.asinh(Math.tan(safe)) / Math.PI) / 2 * n;
-    };
-    const minX = Math.floor(toX(west));
-    const maxX = Math.floor(toX(east));
-    const minY = Math.max(0, Math.floor(toY(north)));
-    const maxY = Math.min(n - 1, Math.floor(toY(south)));
-    const tiles = [];
-    for (let x = minX; x <= maxX; x++) {
-      for (let y = minY; y <= maxY; y++) {
-        const wrappedX = ((x % n) + n) % n;
-        tiles.push({ z: zoom, x: wrappedX, y });
-      }
-    }
-    return tiles;
-  }
-
-  tileGeoToSequences(geometry, kind) {
-    if (!geometry || !Array.isArray(geometry.coordinates)) return [];
-    if (kind === 'line') {
-      if (geometry.type === 'LineString') return [geometry.coordinates];
-      if (geometry.type === 'MultiLineString') return geometry.coordinates;
-      return [];
-    }
-    if (kind === 'polygon') {
-      if (geometry.type === 'Polygon') return geometry.coordinates.length ? [geometry.coordinates[0]] : [];
-      if (geometry.type === 'MultiPolygon') {
-        return geometry.coordinates.map(polygon => polygon && polygon[0]).filter(Boolean);
-      }
-    }
-    return [];
-  }
-
-  geoRingArea(ring) {
-    if (!Array.isArray(ring) || ring.length < 3) return 0;
-    let area = 0;
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i], b = ring[(i + 1) % ring.length];
-      area += Number(a[0]) * Number(b[1]) - Number(b[0]) * Number(a[1]);
-    }
-    return Math.abs(area) * 0.5;
-  }
-
-  geoRingToPoints(ring) {
-    if (!Array.isArray(ring)) return [];
-    const points = [];
-    for (const coordinate of ring) {
-      if (!Array.isArray(coordinate) || coordinate.length < 2) continue;
-      const lon = Number(coordinate[0]), lat = Number(coordinate[1]);
-      if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
-      const previous = points[points.length - 1];
-      if (!previous || Math.hypot((lat - previous.lat), (lon - previous.lon) * Math.cos(lat * Math.PI / 180)) > 1e-7) {
-        points.push({ lat, lon });
-      }
-    }
-    return points;
-  }
-
-  mergeRoadFragments(fragments, latitude) {
-    const close = (a, b) => Math.hypot(
-      (Number(a.lat) - Number(b.lat)) * 111320,
-      (Number(a.lon) - Number(b.lon)) * 111320 * Math.cos(latitude * Math.PI / 180)
-    ) < 5.5;
-    const chains = (fragments || []).filter(path => Array.isArray(path) && path.length >= 2)
-      .map(path => path.map(point => ({ lat: point.lat, lon: point.lon })));
-    let changed = true;
-    let passes = 0;
-    while (changed && passes++ < 8) {
-      changed = false;
-      outer: for (let i = 0; i < chains.length; i++) {
-        for (let j = i + 1; j < chains.length; j++) {
-          const a = chains[i], b = chains[j];
-          if (close(a[a.length - 1], b[0])) {
-            chains[i] = a.concat(b.slice(1));
-          } else if (close(a[a.length - 1], b[b.length - 1])) {
-            chains[i] = a.concat(b.slice(0, -1).reverse());
-          } else if (close(a[0], b[b.length - 1])) {
-            chains[i] = b.concat(a.slice(1));
-          } else if (close(a[0], b[0])) {
-            chains[i] = b.slice().reverse().concat(a.slice(1));
-          } else {
-            continue;
-          }
-          chains.splice(j, 1);
-          changed = true;
-          break outer;
-        }
-      }
-    }
-    return chains;
-  }
-
-  async fetchOpenFreeMapTile(z, x, y) {
-    const key = z + '/' + x + '/' + y;
-    if (this.mapTileCache.has(key)) return this.mapTileCache.get(key);
-    const task = (async () => {
-      const urls = [
-        OPENFREEMAP_TILE_URL + '/' + z + '/' + x + '/' + y + '.pbf',
-        OPENFREEMAP_BACKUP_URL + '/' + z + '/' + x + '/' + y + '.pbf'
-      ];
-      const failures = [];
-      for (const url of urls) {
-        try {
-          const response = await fetch(url, {
-            credentials: 'omit',
-            headers: { 'Accept': 'application/x-protobuf, application/vnd.mapbox-vector-tile, application/octet-stream' },
-            signal: AbortSignal.timeout(14000)
-          });
-          if (!response.ok) throw new Error('HTTP ' + response.status);
-          const bytes = await response.arrayBuffer();
-          if (!bytes.byteLength) throw new Error('Empty vector tile');
-          return this.decodeMapTile(bytes, z, x, y);
-        } catch (error) {
-          failures.push(error && error.message ? error.message : String(error));
-        }
-      }
-      throw new Error('OpenFreeMap tile ' + key + ' failed: ' + failures.join('; '));
-    })();
-    this.mapTileCache.set(key, task);
-    try {
-      const result = await task;
-      while (this.mapTileCache.size > 180) this.mapTileCache.delete(this.mapTileCache.keys().next().value);
-      return result;
-    } catch (error) {
-      this.mapTileCache.delete(key);
-      throw error;
-    }
-  }
-
-  decodeMapTile(bytes, z, x, y) {
-    const tile = new VectorTile(new Pbf(new Uint8Array(bytes)));
-    const result = { roads: [], buildings: [], features: [], layers: Object.keys(tile.layers || {}) };
-    const roadClasses = new Set(Object.keys(ROAD_WIDTH));
-    const addPolygon = (target, id, tags, geometry, sourceLayer) => {
-      const rings = this.tileGeoToSequences(geometry, 'polygon');
-      let best = null, bestArea = 0;
-      for (const ring of rings) {
-        const area = this.geoRingArea(ring);
-        if (area > bestArea && ring.length >= 4) { best = ring; bestArea = area; }
-      }
-      if (!best) return;
-      target.push({
-        type: 'way',
-        id: sourceLayer + ':' + id,
-        tags,
-        geometry: this.geoRingToPoints(best)
-      });
-    };
-
-    for (const layerName of Object.keys(tile.layers || {})) {
-      const layer = tile.layers[layerName];
-      const name = String(layerName).toLowerCase();
-      for (let i = 0; i < layer.length; i++) {
-        let feature;
-        let geo;
-        try {
-          feature = layer.feature(i);
-          geo = feature.toGeoJSON(x, y, z);
-        } catch (error) {
-          continue;
-        }
-        if (!geo || !geo.geometry) continue;
-        const props = feature.properties || {};
-        const featureId = String(feature.id !== undefined && feature.id !== null
-          ? feature.id : (props.osm_id !== undefined ? props.osm_id : z + '-' + x + '-' + y + '-' + name + '-' + i));
-        const label = typeof props.name === 'string' ? props.name : '';
-        const className = String(props.class || props.kind || props.type || '').toLowerCase();
-        const subClass = String(props.subclass || '').toLowerCase();
-
-        if (name === 'transportation' || name === 'transportation_name') {
-          const lines = this.tileGeoToSequences(geo.geometry, 'line');
-          if (!lines.length) continue;
-          let highway = String(props.highway || className || subClass || '').toLowerCase();
-          if (subClass && ['service', 'track', 'residential', 'living_street', 'unclassified',
-            'primary_link', 'secondary_link', 'tertiary_link'].includes(subClass)) {
-            if (['minor', 'street', 'road'].includes(highway) || !roadClasses.has(highway)) highway = subClass;
-          }
-          if (highway === 'minor' || highway === 'street') highway = 'residential';
-          if (highway === 'pedestrian' || highway === 'path' || highway === 'cycleway' || highway === 'bridleway') highway = 'track';
-          if (highway === 'ferry') continue;
-          if (!roadClasses.has(highway)) continue;
-          const tags = { highway };
-          if (label) tags.name = label;
-          if (props.oneway !== undefined) tags.oneway = String(props.oneway);
-          if (props.lanes !== undefined) tags.lanes = String(props.lanes);
-          if (props.width !== undefined) tags.width = String(props.width);
-          result.roads.push({ id: featureId, tags, fragments: lines.map(line => this.geoRingToPoints(line)) });
-          continue;
-        }
-
-        if (name === 'building' || name === 'building_part' || name === 'building:part') {
-          if (geo.geometry.type !== 'Polygon' && geo.geometry.type !== 'MultiPolygon') continue;
-          const buildingType = String(props.building || props.subclass || props.type || '').toLowerCase();
-          const tags = { building: buildingType && buildingType !== 'building' ? buildingType : 'yes' };
-          if (name !== 'building') tags['building:part'] = 'yes';
-          if (label) tags.name = label;
-          if (props.height !== undefined) tags.height = String(props.height);
-          else if (props.render_height !== undefined) tags.height = String(props.render_height);
-          if (props.min_height !== undefined) tags.min_height = String(props.min_height);
-          else if (props.render_min_height !== undefined) tags.min_height = String(props.render_min_height);
-          if (props.levels !== undefined) tags['building:levels'] = String(props.levels);
-          if (props.amenity) tags.amenity = String(props.amenity);
-          if (props.colour || props.color) tags['building:colour'] = String(props.colour || props.color);
-          addPolygon(result.buildings, featureId, tags, geo.geometry, name);
-          continue;
-        }
-
-        if (name === 'waterway' && (geo.geometry.type === 'LineString' || geo.geometry.type === 'MultiLineString')) {
-          const kind = /^(river|canal|stream|ditch)$/.test(className) ? className
-            : /^(river|canal|stream|ditch)$/.test(subClass) ? subClass : 'stream';
-          for (const line of this.tileGeoToSequences(geo.geometry, 'line')) {
-            result.features.push({
-              type: 'way', id: 'waterway:' + featureId,
-              tags: { waterway: kind, name: label },
-              geometry: this.geoRingToPoints(line)
-            });
-          }
-          continue;
-        }
-
-        if (name === 'water' && (geo.geometry.type === 'Polygon' || geo.geometry.type === 'MultiPolygon')) {
-          addPolygon(result.features, featureId, { natural: 'water', water: className || 'water', name: label }, geo.geometry, name);
-          continue;
-        }
-
-        if (name === 'park' && (geo.geometry.type === 'Polygon' || geo.geometry.type === 'MultiPolygon')) {
-          addPolygon(result.features, featureId, { leisure: className === 'garden' ? 'garden' : 'park', name: label }, geo.geometry, name);
-          continue;
-        }
-
-        if (name === 'landcover' && (geo.geometry.type === 'Polygon' || geo.geometry.type === 'MultiPolygon')) {
-          if (['wood', 'forest', 'grass', 'scrub'].includes(className)) {
-            const tags = className === 'wood' || className === 'forest'
-              ? { natural: 'wood' } : { landuse: 'grass' };
-            addPolygon(result.features, featureId, { ...tags, name: label }, geo.geometry, name);
-          }
-          continue;
-        }
-
-        if (name === 'landuse' && (geo.geometry.type === 'Polygon' || geo.geometry.type === 'MultiPolygon')) {
-          if (['education', 'school'].includes(className) || String(props.amenity || '') === 'school') {
-            addPolygon(result.buildings, featureId, {
-              amenity: 'school', landuse: 'education', education: 'school', name: label || 'School'
-            }, geo.geometry, name);
-          } else if (className === 'parking') {
-            addPolygon(result.features, featureId, { amenity: 'parking', parking: 'surface' }, geo.geometry, name);
-          } else if (className === 'forest' || className === 'wood') {
-            addPolygon(result.features, featureId, { natural: 'wood' }, geo.geometry, name);
-          } else if (className === 'grass' || className === 'meadow' || className === 'recreation_ground') {
-            addPolygon(result.features, featureId, { landuse: className }, geo.geometry, name);
-          } else if (className === 'reservoir') {
-            addPolygon(result.features, featureId, { landuse: 'reservoir', natural: 'water' }, geo.geometry, name);
-          } else if (className === 'park' || className === 'garden') {
-            addPolygon(result.features, featureId, { leisure: className }, geo.geometry, name);
-          }
-        }
-      }
-    }
-    return result;
-  }
-
-  async fetchMicrosoftBuildingTile(z, x, y) {
-    const key = z + '/' + x + '/' + y;
-    if (this.microsoftTileCache.has(key)) return this.microsoftTileCache.get(key);
-    const task = (async () => {
-      const url = MICROSOFT_BUILDING_TILE_URL + '/' + z + '/' + x + '/' + y;
-      const response = await fetch(url, {
-        credentials: 'omit',
-        headers: { 'Accept': 'application/vnd.mapbox-vector-tile, application/x-protobuf, application/octet-stream' },
-        signal: AbortSignal.timeout(11000)
-      });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const bytes = await response.arrayBuffer();
-      if (!bytes.byteLength) return [];
-      const tile = new VectorTile(new Pbf(new Uint8Array(bytes)));
-      const buildings = [];
-      for (const layerName of Object.keys(tile.layers || {})) {
-        const layer = tile.layers[layerName];
-        for (let i = 0; i < layer.length; i++) {
-          try {
-            const feature = layer.feature(i);
-            const geo = feature.toGeoJSON(x, y, z);
-            if (!geo.geometry || !['Polygon', 'MultiPolygon'].includes(geo.geometry.type)) continue;
-            const props = feature.properties || {};
-            const rings = this.tileGeoToSequences(geo.geometry, 'polygon');
-            let best = null, bestArea = 0;
-            for (const ring of rings) {
-              const area = this.geoRingArea(ring);
-              if (area > bestArea && ring.length >= 4) { best = ring; bestArea = area; }
-            }
-            if (!best) continue;
-            const tags = { building: 'yes' };
-            const height = props.height || props.height_m || props.render_height;
-            if (height !== undefined && Number.isFinite(Number(height))) tags.height = String(height);
-            buildings.push({
-              type: 'way',
-              id: 'microsoft:' + String(feature.id !== undefined ? feature.id : layerName + '-' + i),
-              tags,
-              geometry: this.geoRingToPoints(best)
-            });
-          } catch (error) {
-            continue;
-          }
-        }
-      }
-      return buildings;
-    })();
-    this.microsoftTileCache.set(key, task);
-    try {
-      const result = await task;
-      while (this.microsoftTileCache.size > 120) this.microsoftTileCache.delete(this.microsoftTileCache.keys().next().value);
-      return result;
-    } catch (error) {
-      this.microsoftTileCache.delete(key);
-      throw error;
-    }
-  }
-
-  async fetchMapTiles(lat, lon, onStatus = () => {}, radius = MAP_LOAD_RADIUS, includeMicrosoft = true) {
-    const tiles = this.tileRange(lat, lon, radius, MAP_VECTOR_ZOOM);
-    const tileResults = new Array(tiles.length);
-    let nextIndex = 0;
-    let completed = 0;
-    const failures = [];
-    const workerCount = Math.min(6, tiles.length);
-    const workers = Array.from({ length: workerCount }, async () => {
-      while (nextIndex < tiles.length) {
-        const index = nextIndex++;
-        const tile = tiles[index];
-        try {
-          tileResults[index] = await this.fetchOpenFreeMapTile(tile.z, tile.x, tile.y);
-        } catch (error) {
-          failures.push(error && error.message ? error.message : String(error));
-          tileResults[index] = null;
-        }
-        completed++;
-        onStatus('Loading vector tiles (' + completed + '/' + tiles.length + ')',
-          'Stitching nearby roads and building outlines from OpenFreeMap…');
-      }
-    });
-    await Promise.all(workers);
-
-    const roadFragments = new Map();
-    const buildingMap = new Map();
-    const featureMap = new Map();
-    const layerNames = new Set();
-    const addBestPolygon = (target, feature) => {
-      const points = feature.geometry || [];
-      if (points.length < 4) return;
-      const key = String(feature.id);
-      const existing = target.get(key);
-      const score = points.length;
-      if (!existing || score > existing.score) target.set(key, { feature, score });
-    };
-    for (const tileData of tileResults) {
-      if (!tileData) continue;
-      tileData.layers.forEach(name => layerNames.add(name));
-      for (const road of tileData.roads) {
-        const key = String(road.id);
-        if (!roadFragments.has(key)) roadFragments.set(key, { tags: road.tags, fragments: [] });
-        roadFragments.get(key).fragments.push(...road.fragments);
-      }
-      for (const building of tileData.buildings) addBestPolygon(buildingMap, building);
-      for (const feature of tileData.features) {
-        if (feature.tags?.waterway) {
-          const key = String(feature.id);
-          if (!featureMap.has(key)) featureMap.set(key, { feature, score: (feature.geometry || []).length });
-          else if ((feature.geometry || []).length > featureMap.get(key).score) {
-            featureMap.set(key, { feature, score: feature.geometry.length });
-          }
-        } else addBestPolygon(featureMap, feature);
-      }
-    }
-
-    const roads = [];
-    for (const [id, record] of roadFragments) {
-      const chains = this.mergeRoadFragments(record.fragments, Number(lat));
-      chains.forEach((geometry, index) => {
-        if (geometry.length >= 2) roads.push({
-          type: 'way', id: 'ofm:' + id + ':' + index, tags: record.tags, geometry
-        });
-      });
-    }
-    const buildings = Array.from(buildingMap.values(), entry => entry.feature);
-    const features = Array.from(featureMap.values(), entry => entry.feature);
-
-    if (includeMicrosoft) {
-      const extraTiles = this.tileRange(lat, lon, radius, MICROSOFT_BUILDING_ZOOM);
-      let msIndex = 0;
-      const msResults = await Promise.all(extraTiles.map(async tile => {
-        try {
-          return await this.fetchMicrosoftBuildingTile(tile.z, tile.x, tile.y);
-        } catch (error) {
-          msIndex++;
-          return [];
-        }
-      }));
-      const existingCenters = buildings.map(building => {
-        const points = building.geometry || [];
-        if (!points.length) return null;
-        const x = points.reduce((sum, point) => sum + Number(point.lon), 0) / points.length;
-        const y = points.reduce((sum, point) => sum + Number(point.lat), 0) / points.length;
-        return { lat: y, lon: x };
-      }).filter(Boolean);
-      const extraSeen = new Set();
-      for (const list of msResults) {
-        for (const building of list) {
-          const points = building.geometry || [];
-          if (points.length < 4) continue;
-          const center = {
-            lat: points.reduce((sum, point) => sum + Number(point.lat), 0) / points.length,
-            lon: points.reduce((sum, point) => sum + Number(point.lon), 0) / points.length
-          };
-          const key = String(building.id);
-          if (extraSeen.has(key)) continue;
-          extraSeen.add(key);
-          const duplicate = existingCenters.some(existing => Math.hypot(
-            (existing.lat - center.lat) * 111320,
-            (existing.lon - center.lon) * 111320 * Math.cos(Number(lat) * Math.PI / 180)
-          ) < 3.8);
-          if (!duplicate) buildings.push(building);
-        }
-      }
-    }
-
-    if (!roads.length && !tileResults.some(Boolean)) {
-      throw new Error('Every OpenFreeMap tile request failed. ' + failures.slice(0, 3).join(' | '));
-    }
-    return { roads, buildings, features, layers: Array.from(layerNames) };
-  }
-
-  async fetchTerrainTile(z, x, y) {
-    const key = z + '/' + x + '/' + y;
-    if (this.terrainTileCache.has(key)) return this.terrainTileCache.get(key);
-    const task = (async () => {
-      const urls = [
-        'https://tiles.mapterhorn.com/' + z + '/' + x + '/' + y + '.webp',
-        'https://elevation-tiles-prod.s3.amazonaws.com/terrarium/' + z + '/' + x + '/' + y + '.png'
-      ];
-      const failures = [];
-      for (const url of urls) {
-        let bitmap = null;
-        try {
-          const response = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
-          if (!response.ok) throw new Error('HTTP ' + response.status);
-          bitmap = await createImageBitmap(await response.blob());
-          const canvas = document.createElement('canvas');
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-          const context = canvas.getContext('2d', { willReadFrequently: true });
-          if (!context) throw new Error('Could not create a terrain tile canvas');
-          context.drawImage(bitmap, 0, 0);
-          const image = context.getImageData(0, 0, canvas.width, canvas.height);
-          return { width: canvas.width, height: canvas.height, data: image.data };
-        } catch (error) {
-          failures.push(error && error.message ? error.message : String(error));
-        } finally {
-          if (bitmap && typeof bitmap.close === 'function') bitmap.close();
-        }
-      }
-      throw new Error('Terrain tile ' + key + ' failed: ' + failures.join('; '));
-    })();
-    this.terrainTileCache.set(key, task);
-    try {
-      const result = await task;
-      while (this.terrainTileCache.size > 72) this.terrainTileCache.delete(this.terrainTileCache.keys().next().value);
-      return result;
-    } catch (error) {
-      this.terrainTileCache.delete(key);
-      throw error;
-    }
-  }
-
   async fetchTerrain(lat, lon) {
-    const cacheKey = Number(lat).toFixed(4) + ',' + Number(lon).toFixed(4);
+    const cacheKey = lat.toFixed(3) + ',' + lon.toFixed(3);
     if (this.terrainCache.has(cacheKey)) return this.terrainCache.get(cacheKey);
-    const task = (async () => {
-      const gridSize = 9;
-      const radius = 1100;
-      const sampleLocations = [];
-      const requiredTiles = new Map();
-      const n = 2 ** TERRAIN_ZOOM;
-      const toTile = (sampleLat, sampleLon) => {
-        const x = (sampleLon + 180) / 360 * n;
-        const latitude = THREE.MathUtils.clamp(sampleLat, -85.05112878, 85.05112878) * Math.PI / 180;
-        const y = (1 - Math.asinh(Math.tan(latitude)) / Math.PI) / 2 * n;
-        const tileX = ((Math.floor(x) % n) + n) % n;
-        const tileY = THREE.MathUtils.clamp(Math.floor(y), 0, n - 1);
-        return { tileX, tileY, pixelX: x - Math.floor(x), pixelY: y - Math.floor(y) };
-      };
 
-      for (let row = 0; row < gridSize; row++) {
-        for (let column = 0; column < gridSize; column++) {
-          const localX = -radius + (column / (gridSize - 1)) * radius * 2;
-          const localZ = -radius + (row / (gridSize - 1)) * radius * 2;
-          const sampleLat = Number(lat) - localZ / 111320;
-          const sampleLon = Number(lon) + localX / (111320 * Math.max(0.2, Math.cos(Number(lat) * Math.PI / 180)));
-          const position = toTile(sampleLat, sampleLon);
-          const key = position.tileX + '/' + position.tileY;
-          requiredTiles.set(key, { z: TERRAIN_ZOOM, x: position.tileX, y: position.tileY });
-          sampleLocations.push(position);
-        }
+    // Open Topo Data's public endpoint accepts up to 100 locations per request.
+    // A 9x9 SRTM sample grid keeps this to one request per world load.
+    const gridSize = 9;
+    const radius = 1100;
+    const locations = [];
+    for (let row = 0; row < gridSize; row++) {
+      for (let column = 0; column < gridSize; column++) {
+        const x = -radius + (column / (gridSize - 1)) * radius * 2;
+        const z = -radius + (row / (gridSize - 1)) * radius * 2;
+        const sampleLat = lat - z / 111320;
+        const sampleLon = lon + x / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+        locations.push(sampleLat.toFixed(6) + ',' + sampleLon.toFixed(6));
       }
-
-      const tileEntries = await Promise.all(Array.from(requiredTiles.entries()).map(async ([key, tile]) => {
-        return [key, await this.fetchTerrainTile(tile.z, tile.x, tile.y)];
-      }));
-      const tileMap = new Map(tileEntries);
-      const elevations = sampleLocations.map(position => {
-        const key = position.tileX + '/' + position.tileY;
-        const tile = tileMap.get(key);
-        if (!tile) return NaN;
-        const px = THREE.MathUtils.clamp(Math.floor(position.pixelX * tile.width), 0, tile.width - 1);
-        const py = THREE.MathUtils.clamp(Math.floor(position.pixelY * tile.height), 0, tile.height - 1);
-        const offset = (py * tile.width + px) * 4;
-        const red = tile.data[offset], green = tile.data[offset + 1], blue = tile.data[offset + 2];
-        return red * 256 + green + blue / 256 - 32768;
-      });
-      if (elevations.some(value => !Number.isFinite(value))) {
-        throw new Error('Terrain tiles returned incomplete elevation samples');
-      }
-      return {
-        gridSize, radius, elevations,
-        baseElevation: elevations[Math.floor(gridSize / 2) * gridSize + Math.floor(gridSize / 2)]
-      };
-    })();
-    this.terrainCache.set(cacheKey, task);
-    try {
-      const terrain = await task;
-      this.terrainCache.set(cacheKey, terrain);
-      return terrain;
-    } catch (error) {
-      this.terrainCache.delete(cacheKey);
-      throw error;
     }
+
+    const waitMs = Math.max(0, 1100 - (Date.now() - this.lastTerrainRequestAt));
+    if (waitMs) await new Promise(resolve => setTimeout(resolve, waitMs));
+    this.lastTerrainRequestAt = Date.now();
+
+    const response = await fetch('https://api.opentopodata.org/v1/srtm90m', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'Accept': 'application/json' },
+      body: 'locations=' + encodeURIComponent(locations.join('|')) + '&interpolation=cubic',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error('Elevation service returned HTTP ' + response.status);
+    const json = await response.json();
+    if (json.status !== 'OK' || !Array.isArray(json.results) || json.results.length !== gridSize * gridSize) {
+      throw new Error('Elevation service returned incomplete terrain samples');
+    }
+    const elevations = json.results.map(result => result.elevation === null || result.elevation === undefined ? NaN : Number(result.elevation));
+    if (elevations.some(value => !Number.isFinite(value))) throw new Error('Terrain data contains missing elevation samples');
+
+    const terrain = {
+      gridSize,
+      radius,
+      elevations,
+      baseElevation: elevations[Math.floor(gridSize / 2) * gridSize + Math.floor(gridSize / 2)]
+    };
+    this.terrainCache.set(cacheKey, terrain);
+    return terrain;
   }
 
   async findPlace(query) {
@@ -1318,6 +879,187 @@ export class CityWorld {
     if (!place) throw new Error('No matching place with valid coordinates was found. Try adding a state or country.');
     this.placeCache.set(key, place);
     return place;
+  }
+
+
+  async getBuildingTileTemplate() {
+    if (!this.buildingTileTemplatePromise) {
+      this.buildingTileTemplatePromise = (async () => {
+        const response = await fetch('https://tiles.openfreemap.org/planet', {
+          headers: { 'Accept': 'application/json' },
+          signal: AbortSignal.timeout(10000)
+        });
+        if (!response.ok) throw new Error('OpenFreeMap TileJSON returned HTTP ' + response.status);
+        const metadata = await response.json();
+        if (!Array.isArray(metadata.tiles) || !metadata.tiles[0]) {
+          throw new Error('OpenFreeMap did not provide a vector-tile URL.');
+        }
+        return metadata.tiles[0];
+      })().catch(error => {
+        this.buildingTileTemplatePromise = null;
+        throw error;
+      });
+    }
+    return this.buildingTileTemplatePromise;
+  }
+
+  async loadBuildingVectorTile(x, y, z, template) {
+    const key = z + '/' + x + '/' + y;
+    if (this.buildingTileCache.has(key)) return this.buildingTileCache.get(key);
+    if (this.buildingTilePending.has(key)) return this.buildingTilePending.get(key);
+
+    const url = String(template)
+      .replace('{z}', String(z))
+      .replace('{x}', String(x))
+      .replace('{y}', String(y));
+    const task = new Promise((resolve, reject) => {
+      let worker;
+      try {
+        worker = new Worker(new URL('./world/building-tile.worker.js', import.meta.url), { type: 'module' });
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      let settled = false;
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        worker.terminate();
+        callback(value);
+      };
+      worker.onmessage = event => {
+        const data = event.data || {};
+        if (data.error) finish(reject, new Error(data.error));
+        else finish(resolve, Array.isArray(data.features) ? data.features : []);
+      };
+      worker.onerror = event => finish(reject, new Error(event.message || 'Building tile worker failed.'));
+      worker.postMessage({ url, x, y, z });
+    });
+
+    this.buildingTilePending.set(key, task);
+    task.then(features => {
+      this.buildingTileCache.set(key, features);
+      while (this.buildingTileCache.size > 48) {
+        this.buildingTileCache.delete(this.buildingTileCache.keys().next().value);
+      }
+    }, error => {
+      console.warn('Could not cache OpenFreeMap building tile ' + key + ':', error);
+    }).finally(() => {
+      this.buildingTilePending.delete(key);
+    });
+    return task;
+  }
+
+  async fetchVectorTileBuildings(lat, lon, radius, onStatus = () => {}) {
+    const template = await this.getBuildingTileTemplate();
+    const zoom = 14;
+    const scale = 2 ** zoom;
+    const latitudeDelta = radius / 111320;
+    const longitudeDelta = radius /
+      (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+    const west = Math.max(-180, lon - longitudeDelta);
+    const east = Math.min(180, lon + longitudeDelta);
+    const south = Math.max(-85.05112878, lat - latitudeDelta);
+    const north = Math.min(85.05112878, lat + latitudeDelta);
+    const tileX = value => Math.max(0, Math.min(scale - 1,
+      Math.floor((value + 180) / 360 * scale)));
+    const tileY = value => {
+      const radians = value * Math.PI / 180;
+      const normalized = (1 - Math.asinh(Math.tan(radians)) / Math.PI) / 2;
+      return Math.max(0, Math.min(scale - 1, Math.floor(normalized * scale)));
+    };
+    const xMin = tileX(west), xMax = tileX(east);
+    const yMin = tileY(north), yMax = tileY(south);
+    const tiles = [];
+    for (let y = yMin; y <= yMax; y++) {
+      for (let x = xMin; x <= xMax; x++) tiles.push({ x, y, z: zoom });
+    }
+    if (!tiles.length) return [];
+    if (tiles.length > 20) throw new Error('Building tile request exceeded the local-area safety limit.');
+
+    onStatus('Loading vector-tile buildings',
+      'Reading ' + tiles.length + ' OpenFreeMap building tiles and their footprint data…');
+
+    const results = new Array(tiles.length);
+    let cursor = 0;
+    const workers = Math.min(3, tiles.length);
+    await Promise.all(Array.from({ length: workers }, async () => {
+      while (cursor < tiles.length) {
+        const index = cursor++;
+        const tile = tiles[index];
+        try {
+          results[index] = await this.loadBuildingVectorTile(tile.x, tile.y, tile.z, template);
+        } catch (error) {
+          console.warn('OpenFreeMap building tile failed (' + tile.z + '/' + tile.x + '/' + tile.y + '):', error);
+          results[index] = [];
+        }
+      }
+    }));
+
+    const candidates = results.flat();
+    const withinRadius = [];
+    const originCos = Math.max(0.2, Math.cos(lat * Math.PI / 180));
+    for (const feature of candidates) {
+      const points = cleanGeoPoints(feature?.geometry);
+      if (points.length < 4) continue;
+      let meanLat = 0, meanLon = 0;
+      for (const point of points) {
+        meanLat += Number(point.lat);
+        meanLon += Number(point.lon);
+      }
+      meanLat /= points.length;
+      meanLon /= points.length;
+      const dx = (meanLon - lon) * 111320 * originCos;
+      const dz = (lat - meanLat) * 111320;
+      if (Math.hypot(dx, dz) <= radius * 1.55) withinRadius.push(feature);
+    }
+    return this.mergeBuildingFeatures([], withinRadius);
+  }
+
+  mergeBuildingFeatures(overpassFeatures = [], vectorFeatures = []) {
+    const keyFor = feature => {
+      const tags = feature?.tags || {};
+      const osmId = tags['dylan:osm_id'] ?? tags.osm_id ?? feature?.id;
+      if (osmId !== null && osmId !== undefined && String(osmId).length) {
+        const osmType = tags['dylan:osm_type'] || feature?.type || 'way';
+        return 'osm:' + osmType + ':' + String(osmId);
+      }
+      const points = cleanGeoPoints(feature?.geometry);
+      if (points.length) {
+        const first = points[0], middle = points[Math.floor(points.length / 2)];
+        return 'geometry:' + Number(first.lat).toFixed(6) + ':' + Number(first.lon).toFixed(6) +
+          ':' + Number(middle.lat).toFixed(6) + ':' + Number(middle.lon).toFixed(6);
+      }
+      return null;
+    };
+    const merged = new Map();
+    for (const feature of vectorFeatures || []) {
+      const key = keyFor(feature);
+      if (key) merged.set(key, feature);
+    }
+    // Prefer full-detail Overpass geometry whenever the same OSM feature exists in both sources.
+    for (const feature of overpassFeatures || []) {
+      const key = keyFor(feature);
+      if (!key) continue;
+      const vectorFeature = merged.get(key);
+      if (!vectorFeature) {
+        merged.set(key, feature);
+        continue;
+      }
+      // Keep the higher-detail Overpass geometry, but retain useful vector-tile
+      // render metadata when the OSM way does not carry its own equivalent tags.
+      const tags = { ...(vectorFeature.tags || {}), ...(feature.tags || {}) };
+      merged.set(key, {
+        ...vectorFeature,
+        ...feature,
+        id: feature.id ?? vectorFeature.id,
+        type: feature.type || vectorFeature.type,
+        geometry: Array.isArray(feature.geometry) && feature.geometry.length
+          ? feature.geometry : vectorFeature.geometry,
+        tags
+      });
+    }
+    return Array.from(merged.values()).slice(0, 1400);
   }
 
   getOverpassEndpoints(lat, lon) {
@@ -1420,7 +1162,10 @@ export class CityWorld {
         ) : [];
         const neighborhoodNodes = dataKind === 'features' ? json.elements.filter(element =>
           element && element.type === 'node' && element.tags && isValidGeoPoint(element) &&
-          (element.tags.natural === 'tree' || element.tags.amenity === 'place_of_worship')
+          (element.tags.natural === 'tree' || element.tags.amenity === 'place_of_worship' ||
+            element.tags.man_made === 'street_lamp' ||
+            /^(traffic_signals|stop|give_way)$/.test(String(element.tags.highway || '')) ||
+            Boolean(element.tags.traffic_sign))
         ) : [];
         const features = ways.slice();
         features.push(...neighborhoodNodes);
@@ -1661,8 +1406,16 @@ export class CityWorld {
         if (!previous || Math.hypot(local.x - previous.x, local.z - previous.z) > 0.65) points.push(local);
       }
       if (points.length < 2) continue;
-      const layout = roadLaneLayout(way.tags || {});
+      const roadTags = way.tags || {};
+      const layout = roadLaneLayout(roadTags);
       const width = layout.width, highway = layout.highway;
+      this.roadPaths.push({
+        id: String(way.id ?? ('road-' + this.roadPaths.length)),
+        points: points.map(point => ({ x: point.x, z: point.z })),
+        width, highway, lit: String(roadTags.lit || '').toLowerCase(),
+        maxspeed: String(roadTags.maxspeed || ''), oneway: String(roadTags.oneway || '').toLowerCase(),
+        name: String(roadTags.name || '')
+      });
       const roadColor = [0.23, 0.25, 0.26];
       const segmentLengths = points.slice(1).map((point, index) =>
         Math.hypot(point.x - points[index].x, point.z - points[index].z)
@@ -1892,6 +1645,40 @@ export class CityWorld {
     }
   }
 
+
+  addRoadFurniture(roadPaths, features, terrain = null) {
+    const poleG=new THREE.CylinderGeometry(.055,.08,5.6,6), poleM=new THREE.MeshStandardMaterial({color:0x4b5359,metalness:.65,roughness:.48});
+    const armG=new THREE.BoxGeometry(.82,.10,.13), armM=new THREE.MeshStandardMaterial({color:0x3e454a,metalness:.55,roughness:.5});
+    const bulbG=new THREE.SphereGeometry(.13,7,5), bulbM=new THREE.MeshStandardMaterial({color:0xffe5ac,emissive:0xffc86b,emissiveIntensity:.7});
+    const poles=[],arms=[],bulbs=[];
+    const sampleAt=(pts,d)=>{let run=0;for(let i=0;i<pts.length-1;i++){const a=pts[i],b=pts[i+1],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);if(run+len>=d&&len>.01){const t=(d-run)/len;return{x:a.x+dx*t,z:a.z+dz*t,dx:dx/len,dz:dz/len};}run+=len;}return null;};
+    const addLamp=(x,z,inX,inZ)=>{const y=groundHeightAt(terrain,this.roadSegments,x,z),q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1,0,0),new THREE.Vector3(inX,0,inZ).normalize());poles.push(new THREE.Matrix4().compose(new THREE.Vector3(x,y+2.8,z),new THREE.Quaternion(),new THREE.Vector3(1,1,1)));arms.push(new THREE.Matrix4().compose(new THREE.Vector3(x+inX*.38,y+5.35,z+inZ*.38),q,new THREE.Vector3(1,1,1)));bulbs.push(new THREE.Matrix4().compose(new THREE.Vector3(x+inX*.76,y+5.28,z+inZ*.76),new THREE.Quaternion(),new THREE.Vector3(1,1,1)));};
+    let lampTotal=0;
+    for(const path of roadPaths||[]){
+      if(lampTotal>=180||path.lit==='no'||!/^(residential|living_street|tertiary|secondary|primary|unclassified|service)$/.test(path.highway))continue;
+      const pts=path.points||[];let total=0;for(let i=1;i<pts.length;i++)total+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].z-pts[i-1].z);
+      if(total<48)continue;const step=/^(primary|secondary)$/.test(path.highway)?90:64;let index=0;
+      for(let d=step*.5;d<total-8&&lampTotal<180;d+=step){const p=sampleAt(pts,d);if(!p)continue;const side=(index+++(Math.abs(Number.parseInt(path.id,10)||0)%2))%2?1:-1,nx=-p.dz,nz=p.dx,offset=path.width/2+2.7,x=p.x+nx*offset*side,z=p.z+nz*offset*side;if(distanceToRoadEdge(x,z,this.roadSegments)<1)continue;addLamp(x,z,-nx*side,-nz*side);lampTotal++;}
+      const speed=String(path.maxspeed||'').match(/\d{1,3}/);if(speed&&pts.length>1){const p=sampleAt(pts,Math.min(18,total*.4));if(p)this.addRoadSign(p.x-p.dz*(path.width/2+3.8),p.z+p.dx*(path.width/2+3.8),speed[0]);}
+    }
+    for(const f of features||[]){if(f?.type!=='node'||!isValidGeoPoint(f)||f.tags?.man_made!=='street_lamp')continue;const p=localPoint(Number(f.lat),Number(f.lon),this.origin);if(lampTotal<210&&distanceToRoadEdge(p.x,p.z,this.roadSegments)>.4){addLamp(p.x,p.z,0,1);lampTotal++;}}
+    if(poles.length){const pm=new THREE.InstancedMesh(poleG,poleM,poles.length),am=new THREE.InstancedMesh(armG,armM,arms.length),bm=new THREE.InstancedMesh(bulbG,bulbM,bulbs.length);poles.forEach((m,i)=>pm.setMatrixAt(i,m));arms.forEach((m,i)=>am.setMatrixAt(i,m));bulbs.forEach((m,i)=>bm.setMatrixAt(i,m));pm.instanceMatrix.needsUpdate=am.instanceMatrix.needsUpdate=bm.instanceMatrix.needsUpdate=true;for(const mesh of [pm,am,bm]){mesh.castShadow=false;mesh.receiveShadow=false;mesh.userData.noWorldShadow=true;}this.group.add(pm,am,bm);}
+    for(const f of features||[]){
+      if(f?.type!=='node'||!isValidGeoPoint(f))continue;const tags=f.tags||{},control=String(tags.highway||tags.traffic_sign||'').toLowerCase();
+      const stop=control==='stop'||control.includes('stop'),give=control==='give_way'||control==='yield'||control.includes('give_way'),signal=control==='traffic_signals';
+      if(!stop&&!give&&!signal)continue;const p=localPoint(Number(f.lat),Number(f.lon),this.origin),y=groundHeightAt(terrain,this.roadSegments,p.x,p.z),x=p.x+4.2,z=p.z;
+      const post=new THREE.Mesh(new THREE.CylinderGeometry(.045,.065,2.7,6),poleM.clone());post.position.set(x,y+1.35,z);this.group.add(post);
+      if(signal){const housing=new THREE.Mesh(new THREE.BoxGeometry(.36,1.12,.25),new THREE.MeshStandardMaterial({color:0x252a2e}));housing.position.set(x,y+2.65,z);this.group.add(housing);[0xd84237,0xe2b244,0x4b9c60].forEach((color,i)=>{const lens=new THREE.Mesh(new THREE.SphereGeometry(.105,8,6),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.2}));lens.position.set(x,y+2.95-i*.32,z+.14);this.group.add(lens);});}
+      else{const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const c=canvas.getContext('2d');if(!c)continue;if(stop){c.fillStyle='#c9272d';c.strokeStyle='#fff';c.lineWidth=8;c.beginPath();for(let i=0;i<8;i++){const a=Math.PI/8+i*Math.PI/4,px=64+Math.cos(a)*55,py=64+Math.sin(a)*55;if(!i)c.moveTo(px,py);else c.lineTo(px,py);}c.closePath();c.fill();c.stroke();c.fillStyle='#fff';c.font='bold 26px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText('STOP',64,66);}else{c.fillStyle='#fff';c.strokeStyle='#d52f34';c.lineWidth=9;c.beginPath();c.moveTo(64,116);c.lineTo(8,18);c.lineTo(120,18);c.closePath();c.fill();c.stroke();c.fillStyle='#333';c.font='bold 18px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText('YIELD',64,58);}const plate=new THREE.Mesh(new THREE.PlaneGeometry(.88,.88),new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,side:THREE.DoubleSide}));plate.position.set(x,y+2.45,z);this.group.add(plate);}
+    }
+  }
+
+  addRoadSign(x,z,value) {
+    const y=0,pole=new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,2.25,6),new THREE.MeshStandardMaterial({color:0x777c80,metalness:.6,roughness:.5}));pole.position.set(x,y+1.12,z);this.group.add(pole);
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const c=canvas.getContext('2d');if(!c)return;c.fillStyle='#fff';c.strokeStyle='#d22c34';c.lineWidth=9;c.beginPath();c.arc(64,64,55,0,Math.PI*2);c.fill();c.stroke();c.fillStyle='#222';c.font='bold 44px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(String(value),64,65);
+    const plate=new THREE.Mesh(new THREE.PlaneGeometry(.84,.84),new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(canvas),side:THREE.DoubleSide}));plate.position.set(x,y+2.12,z);this.group.add(plate);
+  }
+
   addBuildings(ways) {
     if (!isValidGeoPoint(this.origin)) throw new Error('Building construction stopped because the city origin was missing or invalid.');
     const colliderBody = this.addFixedBody();
@@ -1923,11 +1710,10 @@ export class CityWorld {
     const campusAreas = [];
     for (const feature of ways) {
       const tags = feature?.tags || {};
-      const isKecoughtanOutline = String(feature?.id) === '37854833';
-      const isCampusOutline = isKecoughtanOutline ||
+      const isCampusOutline =
         /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
         tags.landuse === 'education' || tags.education === 'school';
-      if ((!isCampusOutline || (tags.building || tags['building:part']) && !isKecoughtanOutline)) continue;
+      if (!isCampusOutline || tags.building || tags['building:part']) continue;
       const outline = cleanGeoPoints(feature.geometry);
       if (outline.length < 4) continue;
       const polygon = outline.map(point => localPoint(Number(point.lat), Number(point.lon), this.origin));
@@ -2010,11 +1796,11 @@ export class CityWorld {
       const isResidential = !isShed && !isGarage && (isResidentialBuilding(tags) || inferredResidential);
       const isSmallOutbuilding = isShed || isGarage;
       const isChurch = isChurchBuilding(tags);
-      const isCampus = String(way.id) === '37854833' ||
+      const isCampus =
         /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
         /^(school|college|university|kindergarten)$/.test(buildingType) ||
         tags.landuse === 'education' || tags.education === 'school' || onSchoolCampus;
-      const isCampusOutline = String(way.id) === '37854833' ||
+      const isCampusOutline =
         /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
         tags.landuse === 'education' || tags.education === 'school';
       const isBuildingPart = Boolean(tags['building:part']) || buildingType === 'part';
@@ -2077,10 +1863,12 @@ export class CityWorld {
       const roofRise = isShed ? 0.48 : isGarage ? 0.38
         : isResidential ? 1.3 + (floors > 1 ? 0.18 : 0) : isChurch ? 2.65 : 0;
       const totalHeight = wallHeight + roofRise;
+      const baseY = parseMetricLength(tags.min_height || tags['building:min_height'] || tags.render_min_height) || 0;
       let geometry;
       try {
         geometry = new THREE.ExtrudeGeometry(shape, { depth: wallHeight, bevelEnabled: false, curveSegments: 1 });
         geometry.rotateX(-Math.PI / 2);
+        if (baseY > 0) geometry.translate(0, baseY, 0);
         applyFacadeUVs(geometry);
       } catch (error) {
         console.warn('Skipping malformed building footprint:', error);
@@ -2129,7 +1917,7 @@ export class CityWorld {
           catch (error) { console.warn('Ignoring unsupported roof colour:', roofColor); }
         }
         const roofGeometries = makePitchedRoofGeometries(
-          footprintMetrics.points, wallHeight, roofRise, tags['roof:shape']
+          footprintMetrics.points, baseY + wallHeight, roofRise, tags['roof:shape']
         );
         for (const roofGeometry of roofGeometries) {
           applyFacadeUVs(roofGeometry);
@@ -2146,7 +1934,7 @@ export class CityWorld {
           const roof = new THREE.Mesh(roofGeometry, new THREE.MeshStandardMaterial({ color: roofColor, map: roofTexture, roughness: 0.96, side: THREE.DoubleSide }));
           roof.castShadow = true;
           roof.receiveShadow = true;
-          roof.position.y = totalHeight + 0.025;
+          roof.position.y = baseY + totalHeight + 0.025;
           this.group.add(roof);
         } catch (error) {
           console.warn('Ignoring unsupported roof colour:', roofColor);
@@ -2156,19 +1944,19 @@ export class CityWorld {
       if (isChurch) {
         const towerX = minX + width * 0.22, towerZ = minZ + depth * 0.22;
         const tower = new THREE.Mesh(new THREE.BoxGeometry(3.0, 4.4, 3.0), churchMaterial);
-        tower.position.set(towerX, wallHeight + 1.85, towerZ);
+        tower.position.set(towerX, baseY + wallHeight + 1.85, towerZ);
         tower.castShadow = true;
         const spire = new THREE.Mesh(new THREE.ConeGeometry(2.15, 3.8, 4), roofMaterials[(seed + 1) % roofMaterials.length]);
-        spire.position.set(towerX, wallHeight + 5.8, towerZ);
+        spire.position.set(towerX, baseY + wallHeight + 5.8, towerZ);
         spire.castShadow = true;
         this.group.add(tower, spire);
         const ChristianBuilding = tags.religion === 'christian' ||
           /^(church|chapel|cathedral)$/.test(String(tags.building || '').toLowerCase());
         if (ChristianBuilding) {
           const vertical = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.7, 0.22), crossMaterial);
-          vertical.position.set(towerX, wallHeight + 8.2, towerZ);
+          vertical.position.set(towerX, baseY + wallHeight + 8.2, towerZ);
           const horizontal = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 0.22), crossMaterial);
-          horizontal.position.set(towerX, wallHeight + 8.25, towerZ);
+          horizontal.position.set(towerX, baseY + wallHeight + 8.25, towerZ);
           this.group.add(vertical, horizontal);
         }
         this.churchCount++;
@@ -2205,8 +1993,8 @@ export class CityWorld {
           const rightX = cx + ux * doorWidth / 2, rightZ = cz + uz * doorWidth / 2;
           const doorVertex = doorPositions.length / 3;
           doorPositions.push(
-            leftX, 0.06, leftZ, rightX, 0.06, rightZ,
-            rightX, doorHeight, rightZ, leftX, doorHeight, leftZ
+            leftX, baseY + 0.06, leftZ, rightX, baseY + 0.06, rightZ,
+            rightX, baseY + doorHeight, rightZ, leftX, baseY + doorHeight, leftZ
           );
           doorIndices.push(doorVertex, doorVertex + 1, doorVertex + 2,
             doorVertex, doorVertex + 2, doorVertex + 3);
@@ -2217,7 +2005,7 @@ export class CityWorld {
         const columns = Math.min(24, Math.max(1, Math.floor(length / spacing)));
         const windowWidth = Math.min(isResidential ? 1.2 : 1.15, (length / (columns + 1)) * (isResidential ? 0.48 : 0.55));
         for (let row = 0; row < windowRows; row++) {
-          const y = 0.95 + row * 3.05, windowHeight = isResidential ? 0.88 : 1.15;
+          const y = baseY + 0.95 + row * 3.05, windowHeight = isResidential ? 0.88 : 1.15;
           if (y + windowHeight > wallHeight - 0.25) break;
           for (let column = 0; column < columns; column++) {
             if (windowPositions.length / 12 >= 24000) break;
@@ -2487,7 +2275,7 @@ export class CityWorld {
   addTrees(features, terrain = null) {
     const trees = [];
     const canPlace = (x, z) => {
-      if (trees.length >= 360 || distanceToRoadEdge(x, z, this.roadSegments) < 4.2) return false;
+      if (trees.length >= 700 || distanceToRoadEdge(x, z, this.roadSegments) < 4.2) return false;
       for (const polygon of this.parkingPolygons) {
         if (pointInPolygon(x, z, polygon) || distanceToPolygonEdge(x, z, polygon) < 2.8) return false;
       }
@@ -2528,11 +2316,11 @@ export class CityWorld {
       const boundary = polygon.slice(0, -1);
       const minX = Math.min(...boundary.map(p => p.x)), maxX = Math.max(...boundary.map(p => p.x));
       const minZ = Math.min(...boundary.map(p => p.z)), maxZ = Math.max(...boundary.map(p => p.z));
-      const spacing = isWood ? 16 : 24;
+      const spacing = isWood ? 11.5 : 18;
       const seed = Math.abs(Number.parseInt(String(feature.id), 10) || 0);
       let made = 0, attempts = 0;
-      for (let x = minX + 5; x < maxX && made < 100 && attempts < 600; x += spacing) {
-        for (let z = minZ + 5; z < maxZ && made < 100 && attempts < 600; z += spacing) {
+      for (let x = minX + 5; x < maxX && made < 150 && attempts < 850; x += spacing) {
+        for (let z = minZ + 5; z < maxZ && made < 150 && attempts < 850; z += spacing) {
           attempts++;
           const jx = ((Math.sin((seed + x * 13.7 + z) * 0.17) + 1) / 2) * 5;
           const jz = ((Math.cos((seed + z * 9.1 + x) * 0.13) + 1) / 2) * 5;
@@ -2542,13 +2330,30 @@ export class CityWorld {
             add(px, pz, seed + made, 'woodland');
             if (trees.length > before) made++;
           }
-          if (trees.length >= 360) break;
+          if (trees.length >= 700) break;
         }
-        if (trees.length >= 360) break;
+        if (trees.length >= 700) break;
+      }
+    }
+    for (const path of this.roadPaths || []) {
+      if (trees.length >= 700) break;
+      if (!/^(residential|living_street|tertiary|unclassified)$/.test(path.highway) || path.lit === 'no') continue;
+      let walked = 0, nextAt = 28 + (Math.abs(Number.parseInt(path.id,10)||0)%12);
+      const pts = path.points || [];
+      for (let i=0;i<pts.length-1&&trees.length<700;i++) {
+        const a=pts[i],b=pts[i+1],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+        if(len<10){walked+=len;continue;}
+        while(nextAt<walked+len&&trees.length<700){
+          const t=(nextAt-walked)/len,side=Math.floor(nextAt/32)%2?1:-1,offset=path.width/2+7;
+          const nx=-dz/len,nz=dx/len;
+          add(a.x+dx*t+nx*offset*side,a.z+dz*t+nz*offset*side,String(path.id)+':'+Math.round(nextAt),'street');
+          nextAt+=36+(Math.abs(Number.parseInt(path.id,10)||0)%10);
+        }
+        walked+=len;
       }
     }
     for (const yard of this.residentialYards) {
-      if (trees.length >= 360) break;
+      if (trees.length >= 700) break;
       const candidates = [
         [yard.minX - 5.5, yard.centerZ + 2], [yard.maxX + 5.5, yard.centerZ - 2],
         [yard.centerX + 2, yard.minZ - 5.5], [yard.centerX - 2, yard.maxZ + 5.5]
@@ -2597,9 +2402,13 @@ export class CityWorld {
     const trunkMesh = makeBatch(trunkGeometry, trunkMaterial, trunks);
     const broadMesh = makeBatch(broadGeometry, broadMaterial, broad);
     const pineMesh = makeBatch(pineGeometry, pineMaterial, pines);
+    // Batched vegetation does not cast or receive shadows. This saves three
+    // large shadow draw passes per streamed chunk on integrated GPUs.
     [trunkMesh, broadMesh, pineMesh].filter(Boolean).forEach(mesh => {
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      // Preserve this through the final world-wide receiveShadow pass.
+      mesh.userData.noWorldShadow = true;
     });
     if (trunkMesh) this.group.add(trunkMesh);
     if (broadMesh) this.group.add(broadMesh);
@@ -2761,12 +2570,65 @@ export class CityWorld {
       const centerLat = Number(this.origin.lat) - centerZ / 111320;
       const centerLon = Number(this.origin.lon) +
         centerX / (111320 * Math.max(0.2, Math.cos(Number(this.origin.lat) * Math.PI / 180)));
+      const latDelta = radius / 111320;
+      const lonDelta = radius / (111320 * Math.max(0.2, Math.cos(centerLat * Math.PI / 180)));
+      const bbox = [
+        centerLat - latDelta, centerLon - lonDelta,
+        centerLat + latDelta, centerLon + lonDelta
+      ].map(value => value.toFixed(6)).join(',');
+
       const quietStatus = () => {};
-      const mapData = await this.fetchMapTiles(centerLat, centerLon, quietStatus, radius, true);
+      const roadQuery = '[out:json][timeout:25];way(around:' + radius + ',' + centerLat +
+        ',' + centerLon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 5000;';
+      const buildingQuery = '[out:json][timeout:22];(' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["building"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["building"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["building:part"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["building:part"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["landuse"="education"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["landuse"="education"];' +
+        'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
+        ');out geom(' + bbox + ') 1600;';
+      const featureQuery = '[out:json][timeout:22];(' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["amenity"~"^(parking|place_of_worship)$"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["amenity"~"^(parking|place_of_worship)$"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["parking"="surface"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["parking"="surface"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["leisure"~"^(park|garden)$"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["leisure"~"^(park|garden)$"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["landuse"~"^(forest|grass|meadow|village_green|recreation_ground|reservoir)$"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["landuse"~"^(forest|grass|meadow|village_green|recreation_ground|reservoir)$"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["natural"~"^(wood|tree_row|water)$"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["natural"~"^(wood|water)$"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["waterway"~"^(river|canal|stream|ditch|riverbank)$"];' +
+        'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["waterway"="riverbank"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["water"~"^(lake|pond|reservoir|basin)$"];' +
+        'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["natural"="tree"];' +
+        'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["amenity"="place_of_worship"];' +
+        'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["man_made"="street_lamp"];' +
+        'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["highway"~"^(traffic_signals|stop|give_way)$"];' +
+        'node(around:' + radius + ',' + centerLat + ',' + centerLon + ')["traffic_sign"];'
+        ');out geom 1600;';
+
       if (generation !== this.streamGeneration || !this.streamActive) return null;
-      const roadsRaw = mapData.roads;
-      const buildingsRaw = mapData.buildings;
-      const featuresRaw = mapData.features;
+      const roadsRaw = await this.fetchWays(roadQuery, centerLat, centerLon, quietStatus, 'roads', 4, true);
+      if (generation !== this.streamGeneration || !this.streamActive) return null;
+      const overpassBuildingsRaw = await this.fetchWays(buildingQuery, centerLat, centerLon, quietStatus, 'buildings', 2, false)
+        .catch(error => { console.warn('Streamed Overpass buildings unavailable:', error); return []; });
+      if (generation !== this.streamGeneration || !this.streamActive) return null;
+      let vectorBuildingsRaw = [];
+      try {
+        vectorBuildingsRaw = await this.fetchVectorTileBuildings(centerLat, centerLon, radius, quietStatus);
+      } catch (error) {
+        console.warn('Streamed OpenFreeMap buildings unavailable:', error);
+      }
+      const buildingsRaw = this.mergeBuildingFeatures(overpassBuildingsRaw, vectorBuildingsRaw);
+      if (generation !== this.streamGeneration || !this.streamActive) return null;
+      const featuresRaw = await this.fetchWays(featureQuery, centerLat, centerLon, quietStatus, 'features', 2, false)
+        .catch(error => { console.warn('Streamed neighborhood features unavailable:', error); return []; });
+      if (generation !== this.streamGeneration || !this.streamActive) return null;
 
       const ids = [];
       const sharedIds = [];
@@ -2807,7 +2669,8 @@ export class CityWorld {
 
       const saved = {
         group: this.group, staticBodies: this.staticBodies,
-        roadSegments: this.roadSegments, buildingFootprints: this.buildingFootprints,
+        roadSegments: this.roadSegments, roadPaths: this.roadPaths,
+        buildingFootprints: this.buildingFootprints,
         residentialYards: this.residentialYards, parkingPolygons: this.parkingPolygons,
         roadCount: this.roadCount, buildingCount: this.buildingCount, treeCount: this.treeCount,
         parkingCount: this.parkingCount, parkCount: this.parkCount, waterCount: this.waterCount,
@@ -2819,6 +2682,7 @@ export class CityWorld {
       this.group = group;
       this.staticBodies = bodies;
       this.roadSegments = [];
+      this.roadPaths = [];
       this.buildingFootprints = [];
       this.residentialYards = [];
       this.parkingPolygons = [];
@@ -2841,6 +2705,7 @@ export class CityWorld {
         if (features.length) this.addWorldSurfaces(features, null);
         this.addRoadOverlay();
         if (features.length) this.addTrees(features, null);
+        if (this.roadPaths.length) this.addRoadFurniture(this.roadPaths,features,null);
         if (generation !== this.streamGeneration || !this.streamActive) {
           for (const body of bodies) this.physics.removeRigidBody(body);
           return null;
@@ -2853,7 +2718,8 @@ export class CityWorld {
         };
         const chunk = {
           key, x: cellX, z: cellZ, group, bodies, ids, sharedIds,
-          roadSegments: this.roadSegments.slice(), counts
+          roadSegments: this.roadSegments.slice(), roadPaths: this.roadPaths.slice(),
+          parkingPolygons: this.parkingPolygons.slice(), counts
         };
         this.streamChunks.set(key, chunk);
         this.roadCount = saved.roadCount + counts.roads;
@@ -2883,6 +2749,7 @@ export class CityWorld {
         this.group = saved.group;
         this.staticBodies = saved.staticBodies;
         this.roadSegments = saved.roadSegments;
+        this.roadPaths = saved.roadPaths;
         this.buildingFootprints = saved.buildingFootprints;
         this.residentialYards = saved.residentialYards;
         this.parkingPolygons = saved.parkingPolygons;
@@ -2907,6 +2774,17 @@ export class CityWorld {
     } finally {
       this.streamPending.delete(pendingKey);
     }
+  }
+
+  getTrafficRoadPaths() {
+    const paths=this.roadPaths.slice();
+    for(const chunk of this.streamChunks.values())if(chunk.roadPaths)paths.push(...chunk.roadPaths);
+    return paths;
+  }
+  getAllParkingPolygons() {
+    const polygons=this.parkingPolygons.slice();
+    for(const chunk of this.streamChunks.values())if(chunk.parkingPolygons)polygons.push(...chunk.parkingPolygons);
+    return polygons;
   }
 
   async prepareLocation(lat, lon) {
