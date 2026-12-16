@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.7.0** adds progressive, continuous-world streaming around the player, mapped bridge tagging, mapped pedestrian crossings, and coastline water surfaces for the Hampton-focused build.
+A browser-based, real-world driving simulator. Version **0.7.0** adds progressive, continuous-world streaming around the player, mapped pedestrian crossings, and Hampton-focused neighborhood improvements. A follow-up hotfix disables experimental coastline fill and bridge deck lifting while road visibility is verified.
 
 ## Open the game
 
@@ -44,7 +44,7 @@ Search for a city or place in the top bar. Hampton, Virginia loads by default.
 - Keep a large support ground centered under the player so the car does not drive off the original terrain tile while new map cells stream in.
 - Lower the renderer's maximum pixel ratio slightly to reduce fill cost on high-density displays.
 
-Progressive loading still depends on OpenStreetMap coverage and public map-server availability. The 0.7.0 chunk streamer uses one background worker and may briefly have fewer neighbouring areas ready if the player drives faster than map data can download. Coastline and bridge detail is only as accurate as the mapped geometry and tags. Elevation sampling is still limited to the initial area; streamed areas currently use the level support ground rather than independently sampled terrain.
+Progressive loading still depends on OpenStreetMap coverage and public map-server availability. The 0.7.0 chunk streamer uses one background worker and may briefly have fewer neighbouring areas ready if the player drives faster than map data can download. Experimental generated coastline strips and guessed bridge deck lifting are disabled in the hotfix because they were not safe to render over the existing road network. Elevation sampling is still limited to the initial area; streamed areas currently use the level support ground rather than independently sampled terrain.
 
 ## 0.6.3 scope: schools, road lanes, and water
 
