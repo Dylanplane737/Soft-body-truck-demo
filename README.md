@@ -30,6 +30,17 @@ Then open [http://localhost:8000](http://localhost:8000).
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
+## 0.10.0 scope: open-world activity
+
+- Exit the vehicle and walk using a Rapier capsule character with mapped building and ground collisions.
+- Enter your current vehicle again or take control of nearby parked and moving traffic vehicles with E.
+- Spawn ambient vehicles on mapped road paths and parked vehicles in mapped parking areas.
+- Stream road paths and parking lots through world chunks so nearby traffic can grow as the player explores.
+- Add roadside streetlights, mapped speed-limit signs, stop/yield signs and traffic-signal props.
+- Increase tree density in mapped woodlands/parks and add selected roadside trees outside roads, buildings and parking areas.
+
+Traffic and street furniture are procedural visual/gameplay layers over mapped OSM roads and mapped road-control features. Vehicle steering/turning at intersections is still a simple first-pass simulation.
+
 ## 0.9.5 scope: vector-tile building coverage
 
 - Supplement the existing Overpass building query with OpenFreeMap z14 building vector tiles.

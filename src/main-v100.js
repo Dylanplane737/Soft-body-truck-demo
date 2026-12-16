@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CityWorld } from './city-world-v100.js';
-import { PlayerCar } from './vehicle.js?v=1.0';
+import { PlayerCar } from './vehicle.js?v=0.10.0';
+import { TrafficSystem } from './traffic.js';
 
-const BUILD_VERSION = '1.0';
+const BUILD_VERSION = '0.10.0';
 const DEFAULT_LOCATION = {
-  lat: '37.05511',
-  lon: '-76.31772',
-  display_name: 'Kecoughtan High School, Hampton, Virginia'
+  lat: '37.0299',
+  lon: '-76.3452',
+  display_name: 'Hampton, Virginia'
 };
 const $ = id => document.getElementById(id);
 const canvas = $('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.1));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -30,7 +31,7 @@ const sunlight = new THREE.DirectionalLight(0xfff0d8, 2.35);
 const sunOffset = new THREE.Vector3(-240, 420, 190);
 sunlight.position.copy(sunOffset);
 sunlight.castShadow = true;
-sunlight.shadow.mapSize.set(2048, 2048);
+sunlight.shadow.mapSize.set(1024, 1024);
 sunlight.shadow.camera.left = -620;
 sunlight.shadow.camera.right = 620;
 sunlight.shadow.camera.top = 620;
@@ -46,8 +47,14 @@ scene.add(sunlight.target);
 
 const keys = Object.create(null);
 const input = { forward: false, reverse: false, left: false, right: false, brake: false };
-let rapier, physics, city, car, loading = false, worldReady = false, lastSpawn = null;
+let rapier, physics, city, car, traffic, loading = false, worldReady = false, lastSpawn = null;
 let cameraMode = 0;
+let onFoot = false;
+let pedestrianBody = null;
+let pedestrianVisual = null;
+let pedestrianYaw = 0;
+let footAccumulator = 0;
+let lastTrafficSync = 0;
 let locationMap = null;
 let mapMarker = null;
 let selectedMapPoint = null;
@@ -118,6 +125,12 @@ function setCameraLabel() {
   $('camera-mode').innerHTML = 'CAMERA <b>' + ['CHASE', 'HOOD', 'HIGH'][cameraMode] + '</b>';
 }
 function updateHUD() {
+  if (onFoot) {
+    $('speed').textContent = '0';
+    $('gear').textContent = 'W';
+    $('drive-mode').textContent = 'ON FOOT';
+    return;
+  }
   if (!car) return;
   const state = car.getState();
   $('speed').textContent = state.speedMph;
@@ -125,12 +138,170 @@ function updateHUD() {
   $('gear').textContent = reverse ? 'R' : (state.speedMph < 1 && !input.forward ? 'P' : 'D');
   $('drive-mode').textContent = reverse ? 'REVERSE' : (state.speedMph < 1 && !input.forward ? 'IDLE' : 'DRIVE');
 }
+
+function createPedestrianVisual() {
+  pedestrianVisual = new THREE.Group();
+  const shirt = new THREE.MeshStandardMaterial({ color: 0x315f86, roughness: 0.88 });
+  const pants = new THREE.MeshStandardMaterial({ color: 0x26333d, roughness: 0.92 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xc39170, roughness: 0.9 });
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.29, 0.72, 4, 8), shirt);
+  torso.position.y = 1.03;
+  pedestrianVisual.add(torso);
+  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.52, 0.28), pants);
+  legs.position.y = 0.43;
+  pedestrianVisual.add(legs);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 12, 9), skin);
+  head.position.y = 1.72;
+  pedestrianVisual.add(head);
+  pedestrianVisual.visible = false;
+  scene.add(pedestrianVisual);
+}
+
+function startWalking(spawn, yaw) {
+  if (!pedestrianVisual) createPedestrianVisual();
+  pedestrianYaw = Number.isFinite(yaw) ? yaw : 0;
+  const descriptor = RAPIER.RigidBodyDesc.dynamic()
+    .setTranslation(spawn.x, 0.79, spawn.z)
+    .setLinearDamping(3.4)
+    .setAngularDamping(8)
+    .setCanSleep(false)
+    .setEnabledRotations(false, false, false);
+  pedestrianBody = physics.createRigidBody(descriptor);
+  physics.createCollider(
+    RAPIER.ColliderDesc.capsule(0.48, 0.28).setDensity(1.2).setFriction(0.85).setRestitution(0),
+    pedestrianBody
+  );
+  pedestrianVisual.visible = true;
+  pedestrianVisual.position.set(spawn.x, 0.02, spawn.z);
+  pedestrianVisual.rotation.y = pedestrianYaw;
+  onFoot = true;
+  footAccumulator = 0;
+}
+
+function stopWalking() {
+  if (pedestrianBody) {
+    try { physics.removeRigidBody(pedestrianBody); } catch (error) {
+      console.warn('Could not remove the pedestrian physics body:', error);
+    }
+  }
+  pedestrianBody = null;
+  if (pedestrianVisual) pedestrianVisual.visible = false;
+  onFoot = false;
+  footAccumulator = 0;
+  if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+}
+
+function leaveVehicle() {
+  if (!worldReady || !car || onFoot) return;
+  const state = car.getState();
+  if (state.speedMph > 4) {
+    toast('Slow down before getting out.');
+    return;
+  }
+  car.chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  car.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  const forward = new THREE.Vector3(1, 0, 0).applyQuaternion(state.rotation);
+  const side = new THREE.Vector3(0, 0, 2.55).applyQuaternion(state.rotation);
+  startWalking(
+    { x: state.position.x + side.x, z: state.position.z + side.z },
+    Math.atan2(-forward.z, forward.x)
+  );
+  toast('On foot. Press E beside a vehicle to get in.');
+}
+
+function enterNearbyVehicle() {
+  if (!onFoot || !pedestrianBody || !traffic) return;
+  const p = pedestrianBody.translation();
+  const position = { x: p.x, z: p.z };
+  const current = car.getState();
+  const ownDistance = Math.hypot(current.position.x - p.x, current.position.z - p.z);
+  const nearby = traffic.nearestVehicle(position, 8);
+  if (ownDistance <= 5.8 && (!nearby || ownDistance <= nearby.distance)) {
+    stopWalking();
+    toast('Back in your vehicle.');
+    return;
+  }
+  if (!nearby) {
+    toast('Move closer to a parked or traffic vehicle.');
+    return;
+  }
+
+  const oldForward = new THREE.Vector3(1, 0, 0).applyQuaternion(current.rotation);
+  const oldYaw = Math.atan2(-oldForward.z, oldForward.x);
+  traffic.addParkedVehicle({
+    x: current.position.x, z: current.position.z, yaw: oldYaw
+  }, 0x267eb7);
+
+  const target = nearby.entity;
+  const destination = { ...target.spawn };
+  const speed = target.moving ? target.speed : 0;
+  traffic.removeVehicle(target);
+  stopWalking();
+  car.reset(destination);
+  if (speed > 0) {
+    car.chassis.setLinvel({
+      x: Math.cos(destination.yaw) * speed,
+      y: 0,
+      z: -Math.sin(destination.yaw) * speed
+    }, true);
+  }
+  car.root.visible = true;
+  toast('Vehicle taken. You are now driving it.');
+}
+
+function updatePedestrian(dt) {
+  if (!pedestrianBody) return;
+  const forward = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+  const side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const speed = keys.ShiftLeft || keys.ShiftRight ? 6.0 : 3.4;
+  const scale = Math.hypot(forward, side) > 1 ? Math.SQRT1_2 : 1;
+  const velocity = pedestrianBody.linvel();
+  const vx = (-Math.sin(pedestrianYaw) * forward + Math.cos(pedestrianYaw) * side) * speed * scale;
+  const vz = (-Math.cos(pedestrianYaw) * forward - Math.sin(pedestrianYaw) * side) * speed * scale;
+  pedestrianBody.setLinvel({ x: vx, y: velocity.y, z: vz }, true);
+
+  footAccumulator += Math.min(dt, 0.05);
+  const fixed = 1 / 60;
+  while (footAccumulator >= fixed) {
+    physics.step();
+    footAccumulator -= fixed;
+  }
+  const p = pedestrianBody.translation();
+  pedestrianVisual.position.set(p.x, p.y - 0.78, p.z);
+  pedestrianVisual.rotation.y = pedestrianYaw;
+}
+
+function updateInteractionPrompt() {
+  const prompt = $('interaction-prompt');
+  if (!worldReady || !prompt) return;
+  if (!onFoot) {
+    prompt.textContent = car && car.getState().speedMph > 4 ? 'SLOW DOWN TO EXIT · E' : 'EXIT VEHICLE · E';
+    prompt.classList.remove('hidden');
+    return;
+  }
+  if (!pedestrianBody) { prompt.classList.add('hidden'); return; }
+  const p = pedestrianBody.translation();
+  const own = car.getState();
+  const ownDistance = Math.hypot(own.position.x - p.x, own.position.z - p.z);
+  const nearby = traffic ? traffic.nearestVehicle({ x: p.x, z: p.z }, 8) : null;
+  if (ownDistance <= 5.8 && (!nearby || ownDistance <= nearby.distance)) {
+    prompt.textContent = 'ENTER YOUR VEHICLE · E';
+  } else if (nearby) {
+    prompt.textContent = (nearby.entity.moving ? 'TAKE TRAFFIC VEHICLE' : 'TAKE PARKED VEHICLE') + ' · E';
+  } else {
+    prompt.textContent = 'FIND A VEHICLE · E TO ENTER';
+  }
+  prompt.classList.remove('hidden');
+}
+
 function loadCity(query) {
   if (loading) return;
+  if (onFoot) stopWalking();
+  if (traffic) traffic.clear();
   const name = typeof query === 'string' ? query : ((query && query.display_name) || 'selected map location');
   loading = true;
-  showLoading('Finding ' + name, 'Loading vector map tiles, building footprints, and elevation…');
-  setWorldStatus('Loading real city data', 'Connecting to OpenFreeMap vector tiles…');
+  showLoading('Finding ' + name, 'Loading nearby roads first, then adding the surrounding world…');
+  setWorldStatus('Loading real city data', 'Connecting to OpenStreetMap…');
   city.onStreamingStatus = status => {
     if (worldReady) setWorldStatus('WORLD READY · STREAMING', status);
   };
@@ -139,7 +310,9 @@ function loadCity(query) {
     $('loading-message').textContent = detail;
   }).then(result => {
     lastSpawn = result.spawn;
+    car.root.visible = true;
     car.reset(lastSpawn);
+    if (traffic) traffic.syncWorld(city);
     $('place-name').textContent = result.name.split(',').slice(0, 3).join(',');
     $('city-query').value = result.name.split(',').slice(0, 3).join(',');
     const cityCenter = getCityCenter();
@@ -160,7 +333,9 @@ function loadCity(query) {
       result.schools.toLocaleString() + ' school campuses · ' +
       result.water.toLocaleString() + ' water features · ' +
       result.parks.toLocaleString() + ' parks/woodlands · ' +
-      (result.terrain ? 'elevation terrain loaded.' : 'flat terrain fallback.') + ' · ' + city.getStreamingStatus());
+      (result.terrain ? 'elevation terrain loaded.' : 'flat terrain fallback.') + ' · ' +
+      (traffic ? traffic.trafficCount + ' AI vehicles · ' + traffic.parkedCount + ' parked' : '') +
+      ' · ' + city.getStreamingStatus());
     hideLoading();
     toast('Welcome to ' + result.name.split(',')[0] + '.');
   }).catch(error => {
@@ -220,28 +395,56 @@ function animate(time) {
   const dt = Math.min((time - previousTime) / 1000 || 0, 0.05);
   previousTime = time;
   if (car && worldReady) {
-    car.update(dt, input);
-    const state = car.getState();
-    city.updateGroundSupport(state.position.x, state.position.z);
-    city.updateStreamingPosition(state.position.x, state.position.z);
-    sunlight.target.position.copy(state.position);
-    sunlight.position.copy(state.position).add(sunOffset);
-    const forward = new THREE.Vector3(1, 0, 0).applyQuaternion(state.rotation).normalize();
-    let desiredPosition, lookAt;
-    if (cameraMode === 1) {
-      desiredPosition = state.position.clone().addScaledVector(forward, 0.8).add(new THREE.Vector3(0, 1.65, 0));
-      lookAt = desiredPosition.clone().addScaledVector(forward, 26);
-    } else if (cameraMode === 2) {
-      desiredPosition = state.position.clone().addScaledVector(forward, -13).add(new THREE.Vector3(0, 10, 0));
-      lookAt = state.position.clone().add(new THREE.Vector3(0, 0.6, 0));
-    } else {
-      desiredPosition = state.position.clone().addScaledVector(forward, -9.5).add(new THREE.Vector3(0, 4.1, 0));
-      lookAt = state.position.clone().addScaledVector(forward, 3.5).add(new THREE.Vector3(0, 1, 0));
+    if (traffic && time - lastTrafficSync > 1800) {
+      traffic.syncWorld(city);
+      lastTrafficSync = time;
     }
-    const blend = 1 - Math.pow(0.001, dt || 0.016);
-    camera.position.lerp(desiredPosition, blend);
-    camera.lookAt(lookAt);
+    const before = onFoot && pedestrianBody
+      ? pedestrianBody.translation()
+      : car.getState().position;
+    const focusBefore = { x: before.x, z: before.z };
+    if (traffic) traffic.update(dt, focusBefore);
+
+    if (onFoot) updatePedestrian(dt);
+    else car.update(dt, input);
+
+    const state = onFoot && pedestrianBody
+      ? pedestrianBody.translation()
+      : car.getState().position;
+    city.updateGroundSupport(state.x, state.z);
+    city.updateStreamingPosition(state.x, state.z);
+    sunlight.target.position.set(state.x, 0, state.z);
+    sunlight.position.copy(sunlight.target.position).add(sunOffset);
+
+    if (onFoot && pedestrianBody) {
+      const p = pedestrianBody.translation();
+      const desired = new THREE.Vector3(
+        p.x + Math.sin(pedestrianYaw) * 5.4,
+        p.y + 2.65,
+        p.z + Math.cos(pedestrianYaw) * 5.4
+      );
+      camera.position.lerp(desired, 1 - Math.pow(0.001, dt || 0.016));
+      camera.lookAt(p.x, p.y + 0.72, p.z);
+    } else {
+      const vehicle = car.getState();
+      const forward = new THREE.Vector3(1, 0, 0).applyQuaternion(vehicle.rotation).normalize();
+      let desiredPosition, lookAt;
+      if (cameraMode === 1) {
+        desiredPosition = vehicle.position.clone().addScaledVector(forward, 0.8).add(new THREE.Vector3(0, 1.65, 0));
+        lookAt = desiredPosition.clone().addScaledVector(forward, 26);
+      } else if (cameraMode === 2) {
+        desiredPosition = vehicle.position.clone().addScaledVector(forward, -13).add(new THREE.Vector3(0, 10, 0));
+        lookAt = vehicle.position.clone().add(new THREE.Vector3(0, 0.6, 0));
+      } else {
+        desiredPosition = vehicle.position.clone().addScaledVector(forward, -9.5).add(new THREE.Vector3(0, 4.1, 0));
+        lookAt = vehicle.position.clone().addScaledVector(forward, 3.5).add(new THREE.Vector3(0, 1, 0));
+      }
+      const blend = 1 - Math.pow(0.001, dt || 0.016);
+      camera.position.lerp(desiredPosition, blend);
+      camera.lookAt(lookAt);
+    }
     updateHUD();
+    updateInteractionPrompt();
   }
   renderer.render(scene, camera);
 }
@@ -255,6 +458,16 @@ async function start() {
     physics.timestep = 1 / 60;
     city = new CityWorld(scene, physics, RAPIER);
     car = new PlayerCar(scene, physics, RAPIER);
+    traffic = new TrafficSystem(scene, physics, RAPIER);
+    createPedestrianVisual();
+    canvas.addEventListener('click', () => {
+      if (onFoot && !document.pointerLockElement) canvas.requestPointerLock?.();
+    });
+    addEventListener('mousemove', event => {
+      if (onFoot && document.pointerLockElement === canvas) {
+        pedestrianYaw -= event.movementX * 0.0022;
+      }
+    });
     car.root.traverse(object => {
       if (object.isMesh) { object.castShadow = true; object.receiveShadow = true; }
     });
@@ -301,11 +514,17 @@ async function start() {
       keys[event.code] = true;
       updateInput();
       if (event.repeat) return;
-      if (event.code === 'KeyR' && lastSpawn) {
+      if (event.code === 'KeyE') {
+        event.preventDefault();
+        if (onFoot) enterNearbyVehicle();
+        else leaveVehicle();
+        return;
+      }
+      if (event.code === 'KeyR' && lastSpawn && !onFoot) {
         car.reset(lastSpawn);
         toast('Car reset.');
       }
-      if (event.code === 'KeyC') {
+      if (event.code === 'KeyC' && !onFoot) {
         cameraMode = (cameraMode + 1) % 3;
         setCameraLabel();
       }
@@ -321,7 +540,7 @@ async function start() {
     addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.1));
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
     setCameraLabel();
