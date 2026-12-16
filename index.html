@@ -22,11 +22,11 @@
   <header class="topbar panel">
     <a class="brand" href="./" aria-label="Dylan.Earth home">
       <span class="brand-mark">DD</span>
-      <span><strong>DYLAN.EARTH</strong><small>REAL-WORLD DRIVING · 0.8.0 · STABLE DEMO</small></span>
+      <span><strong>DYLAN.EARTH</strong><small>REAL-WORLD DRIVING · 0.9.3</small></span>
     </a>
     <form id="city-search" class="search">
       <label class="sr-only" for="city-query">Search for a city</label>
-      <input id="city-query" type="search" value="Hampton, Virginia" placeholder="Search a city, school, or address…" autocomplete="off">
+      <input id="city-query" type="search" value="Kecoughtan High School, Hampton, Virginia" placeholder="Search a city, school, or address…" autocomplete="off">
       <button class="primary" id="load-city" type="submit">Load city</button>
     </form>
     <div class="place" id="place-name">Hampton, Virginia</div>
@@ -59,7 +59,7 @@
     <div class="loading-card panel">
       <div class="spinner"></div>
       <strong id="loading-title">Building your world</strong>
-      <p id="loading-message">Loading OpenFreeMap map tiles, building footprints, and terrain…</p>
+      <p id="loading-message">Searching OpenStreetMap and preparing the driving scene…</p>
       <details id="load-debug" class="load-debug hidden">
         <summary>Technical error details</summary>
         <pre id="load-debug-text"></pre>
@@ -77,7 +77,7 @@
     </section>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div class="attribution">Map data © OpenStreetMap contributors · OpenFreeMap · Mapterhorn · Microsoft</div>
+  <div class="attribution">Map data © OpenStreetMap contributors</div>
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="this.onerror=null;this.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'"></script>
   <script>
     (async () => {
@@ -104,7 +104,7 @@
       }
 
       try {
-        await import("./src/main-v080.js");
+        await import("./src/main-v093.js");
       } catch (error) {
         console.error("Dylan.Earth failed to start:", error);
         title.textContent = "Dylan.Earth could not start";
