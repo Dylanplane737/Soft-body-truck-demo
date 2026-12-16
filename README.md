@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.9.3** corrects Kecoughtan campus recognition so its school fallback can render when the map outline has incomplete or unexpected tags; it retains the 0.9.2 road and worship-site fixes.
+A browser-based, real-world driving simulator. Version **0.9.4** improves the Kecoughtan school fallback with a multi-building campus layout and a visible school sign, and gives the chase camera more distance at higher speeds. It retains the 0.9.3 Overpass map engine and progressive loading.
 
 ## Open the game
 
@@ -31,6 +31,16 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.9.4 scope: school campus and high-speed camera polish
+
+- Keep the 0.9.3 OpenStreetMap/Overpass loader, progressive map cells, road geometry, building generation, water, parks, parking, terrain, and vehicle physics unchanged.
+- When mapped Kecoughtan campus building footprints are unavailable, render a small campus complex rather than a single plain box: main classroom building, classroom wing, gymnasium, and front office, fitted inside the available campus outline.
+- Add a visible Kecoughtan High School sign, facade windows, roof trim, and a separate collision shape for each fallback building.
+- Move the chase camera gradually farther back and slightly higher as speed increases, improving the forward view without changing vehicle handling.
+- Keep mapped school buildings in control whenever usable building footprints are present; the proxy remains a fallback, not a replacement for mapped structures.
+
+The fallback campus is a visual proxy, not a surveyed recreation of the real building layout. Its placement is constrained to the available campus polygon. Roads, sidewalks, bridges, coastline, and terrain continue to use the existing 0.9.3 map-data pipeline.
 
 ## 0.9.3 scope: Kecoughtan campus recognition
 
