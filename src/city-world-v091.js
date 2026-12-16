@@ -1148,6 +1148,7 @@ export class CityWorld {
     this.supportGround.position.x = x;
     this.supportGround.position.z = z;
     const current = this.supportBody.translation();
+    if (Math.hypot(x - this.supportGround.position.x, z - this.supportGround.position.z) < 8) return;
     this.supportBody.setTranslation({ x, y: current.y, z }, true);
   }
 
@@ -2157,7 +2158,7 @@ export class CityWorld {
     this.streamQueue.sort((a, b) =>
       Math.hypot(a.x - cellX, a.z - cellZ) - Math.hypot(b.x - cellX, b.z - cellZ));
     if (changed || this.streamQueue.length) this.pumpStreamQueue();
-    this.notifyStreamingStatus();
+    if (changed) this.notifyStreamingStatus();
   }
 
   pruneStreamingChunks() {
