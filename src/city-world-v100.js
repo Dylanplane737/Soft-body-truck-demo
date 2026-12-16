@@ -637,41 +637,35 @@ export class CityWorld {
     );
     if (!roads.length) throw new Error('The map service returned no roads for this area. Try searching for a nearby city centre.');
 
-    let buildings = [];
-    try {
-      this.loadPhase = 'Downloading buildings and school footprints';
-      onStatus('Loading building footprints', 'Searching a wider area for buildings, schools, and multipolygon footprints…');
-      const radius = 1350;
-      const latDelta = radius / 111320;
-      const lonDelta = radius / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
-      const south = lat - latDelta;
-      const north = lat + latDelta;
-      const west = lon - lonDelta;
-      const east = lon + lonDelta;
-      const bbox = [south, west, north, east].map(value => value.toFixed(6)).join(',');
-      const buildingQuery = '[out:json][timeout:25];(' +
-        'way(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
-        'relation(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
-        'way(around:' + radius + ',' + lat + ',' + lon + ')["building:part"];' +
-        'relation(around:' + radius + ',' + lat + ',' + lon + ')["building:part"];' +
-        'way(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
-        'relation(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
-        'way(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
-        'relation(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
-        'node(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
-        ');out geom(' + bbox + ') 2400;';
-      buildings = await this.fetchWays(buildingQuery, lat, lon, onStatus, 'buildings', 3, true);
-    } catch (error) {
-      console.warn('Building footprints unavailable; continuing with roads:', error);
-      onStatus('Finishing the city', 'Roads are ready. Building data was unavailable from the map servers.');
-    }
-    try {
-      this.loadPhase = 'Loading OpenFreeMap vector-tile building footprints';
-      const vectorBuildings = await this.fetchVectorTileBuildings(lat, lon, 1350, onStatus);
-      buildings = this.mergeBuildingFeatures(buildings, vectorBuildings);
-    } catch (error) {
-      console.warn('OpenFreeMap building tiles unavailable; keeping Overpass buildings:', error);
-    }
+    this.loadPhase = 'Downloading building footprints';
+    onStatus('Loading building footprints', 'Querying detailed OpenStreetMap footprints and OpenFreeMap vector tiles in parallel…');
+    const radius = 1350;
+    const latDelta = radius / 111320;
+    const lonDelta = radius / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+    const south = lat - latDelta;
+    const north = lat + latDelta;
+    const west = lon - lonDelta;
+    const east = lon + lonDelta;
+    const bbox = [south, west, north, east].map(value => value.toFixed(6)).join(',');
+    const buildingQuery = '[out:json][timeout:25];(' +
+      'way(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
+      'relation(around:' + radius + ',' + lat + ',' + lon + ')["building"];' +
+      'way(around:' + radius + ',' + lat + ',' + lon + ')["building:part"];' +
+      'relation(around:' + radius + ',' + lat + ',' + lon + ')["building:part"];' +
+      'way(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
+      'relation(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
+      'way(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
+      'relation(around:' + radius + ',' + lat + ',' + lon + ')["landuse"="education"];' +
+      'node(around:' + radius + ',' + lat + ',' + lon + ')["amenity"~"^(school|college|university|kindergarten|place_of_worship)$"];' +
+      ');out geom(' + bbox + ') 2400;';
+    const [overpassBuildings, vectorBuildings] = await Promise.all([
+      this.fetchWays(buildingQuery, lat, lon, onStatus, 'buildings', 3, true)
+        .catch(error => { console.warn('Overpass building footprints unavailable:', error); return []; }),
+      this.fetchVectorTileBuildings(lat, lon, radius, onStatus)
+        .catch(error => { console.warn('OpenFreeMap vector building tiles unavailable:', error); return []; })
+    ]);
+    const buildings = this.mergeBuildingFeatures(overpassBuildings, vectorBuildings);
+
 
     // Do not synthesize a school boundary from a POI coordinate. Keep the
     // OSM campus way and mapped building footprints as the only geometry.
@@ -1659,7 +1653,7 @@ export class CityWorld {
       const pts=path.points||[];let total=0;for(let i=1;i<pts.length;i++)total+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].z-pts[i-1].z);
       if(total<48)continue;const step=/^(primary|secondary)$/.test(path.highway)?90:64;let index=0;
       for(let d=step*.5;d<total-8&&lampTotal<180;d+=step){const p=sampleAt(pts,d);if(!p)continue;const side=(index+++(Math.abs(Number.parseInt(path.id,10)||0)%2))%2?1:-1,nx=-p.dz,nz=p.dx,offset=path.width/2+2.7,x=p.x+nx*offset*side,z=p.z+nz*offset*side;if(distanceToRoadEdge(x,z,this.roadSegments)<1)continue;addLamp(x,z,-nx*side,-nz*side);lampTotal++;}
-      const speed=String(path.maxspeed||'').match(/\d{1,3}/);if(speed&&pts.length>1){const p=sampleAt(pts,Math.min(18,total*.4));if(p)this.addRoadSign(p.x-p.dz*(path.width/2+3.8),p.z+p.dx*(path.width/2+3.8),speed[0]);}
+      const speed=String(path.maxspeed||'').match(/\d{1,3}/);if(speed&&pts.length>1){const p=sampleAt(pts,Math.min(18,total*.4));if(p)this.addRoadSign(p.x-p.dz*(path.width/2+3.8),p.z+p.dx*(path.width/2+3.8),speed[0],p.dx,p.dz,terrain);}
     }
     for(const f of features||[]){if(f?.type!=='node'||!isValidGeoPoint(f)||f.tags?.man_made!=='street_lamp')continue;const p=localPoint(Number(f.lat),Number(f.lon),this.origin);if(lampTotal<210&&distanceToRoadEdge(p.x,p.z,this.roadSegments)>.4){addLamp(p.x,p.z,0,1);lampTotal++;}}
     if(poles.length){const pm=new THREE.InstancedMesh(poleG,poleM,poles.length),am=new THREE.InstancedMesh(armG,armM,arms.length),bm=new THREE.InstancedMesh(bulbG,bulbM,bulbs.length);poles.forEach((m,i)=>pm.setMatrixAt(i,m));arms.forEach((m,i)=>am.setMatrixAt(i,m));bulbs.forEach((m,i)=>bm.setMatrixAt(i,m));pm.instanceMatrix.needsUpdate=am.instanceMatrix.needsUpdate=bm.instanceMatrix.needsUpdate=true;for(const mesh of [pm,am,bm]){mesh.castShadow=false;mesh.receiveShadow=false;mesh.userData.noWorldShadow=true;}this.group.add(pm,am,bm);}
@@ -1673,10 +1667,12 @@ export class CityWorld {
     }
   }
 
-  addRoadSign(x,z,value) {
-    const y=0,pole=new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,2.25,6),new THREE.MeshStandardMaterial({color:0x777c80,metalness:.6,roughness:.5}));pole.position.set(x,y+1.12,z);this.group.add(pole);
+  addRoadSign(x,z,value,tangentX=1,tangentZ=0,terrain=null) {
+    const y=groundHeightAt(terrain,this.roadSegments,x,z),pole=new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,2.25,6),new THREE.MeshStandardMaterial({color:0x777c80,metalness:.6,roughness:.5}));pole.position.set(x,y+1.12,z);this.group.add(pole);
     const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const c=canvas.getContext('2d');if(!c)return;c.fillStyle='#fff';c.strokeStyle='#d22c34';c.lineWidth=9;c.beginPath();c.arc(64,64,55,0,Math.PI*2);c.fill();c.stroke();c.fillStyle='#222';c.font='bold 44px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(String(value),64,65);
-    const plate=new THREE.Mesh(new THREE.PlaneGeometry(.84,.84),new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(canvas),side:THREE.DoubleSide}));plate.position.set(x,y+2.12,z);this.group.add(plate);
+    const plate=new THREE.Mesh(new THREE.PlaneGeometry(.84,.84),new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(canvas),side:THREE.DoubleSide}));
+    plate.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(-tangentZ,0,tangentX).normalize());
+    plate.position.set(x,y+2.12,z);this.group.add(plate);
   }
 
   addBuildings(ways) {
@@ -2615,20 +2611,16 @@ export class CityWorld {
       if (generation !== this.streamGeneration || !this.streamActive) return null;
       const roadsRaw = await this.fetchWays(roadQuery, centerLat, centerLon, quietStatus, 'roads', 4, true);
       if (generation !== this.streamGeneration || !this.streamActive) return null;
-      const overpassBuildingsRaw = await this.fetchWays(buildingQuery, centerLat, centerLon, quietStatus, 'buildings', 2, false)
-        .catch(error => { console.warn('Streamed Overpass buildings unavailable:', error); return []; });
+      const [overpassBuildingsRaw, vectorBuildingsRaw, featuresRaw] = await Promise.all([
+        this.fetchWays(buildingQuery, centerLat, centerLon, quietStatus, 'buildings', 2, false)
+          .catch(error => { console.warn('Streamed Overpass buildings unavailable:', error); return []; }),
+        this.fetchVectorTileBuildings(centerLat, centerLon, radius, quietStatus)
+          .catch(error => { console.warn('Streamed OpenFreeMap buildings unavailable:', error); return []; }),
+        this.fetchWays(featureQuery, centerLat, centerLon, quietStatus, 'features', 2, false)
+          .catch(error => { console.warn('Streamed neighborhood features unavailable:', error); return []; })
+      ]);
       if (generation !== this.streamGeneration || !this.streamActive) return null;
-      let vectorBuildingsRaw = [];
-      try {
-        vectorBuildingsRaw = await this.fetchVectorTileBuildings(centerLat, centerLon, radius, quietStatus);
-      } catch (error) {
-        console.warn('Streamed OpenFreeMap buildings unavailable:', error);
-      }
       const buildingsRaw = this.mergeBuildingFeatures(overpassBuildingsRaw, vectorBuildingsRaw);
-      if (generation !== this.streamGeneration || !this.streamActive) return null;
-      const featuresRaw = await this.fetchWays(featureQuery, centerLat, centerLon, quietStatus, 'features', 2, false)
-        .catch(error => { console.warn('Streamed neighborhood features unavailable:', error); return []; });
-      if (generation !== this.streamGeneration || !this.streamActive) return null;
 
       const ids = [];
       const sharedIds = [];

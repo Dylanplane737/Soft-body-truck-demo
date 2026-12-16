@@ -267,6 +267,7 @@ function updatePedestrian(dt) {
     footAccumulator -= fixed;
   }
   const p = pedestrianBody.translation();
+  if (car) car.syncVisuals();
   pedestrianVisual.position.set(p.x, p.y - 0.78, p.z);
   pedestrianVisual.rotation.y = pedestrianYaw;
 }
@@ -298,6 +299,7 @@ function loadCity(query) {
   if (loading) return;
   if (onFoot) stopWalking();
   if (traffic) traffic.clear();
+  $('interaction-prompt')?.classList.add('hidden');
   const name = typeof query === 'string' ? query : ((query && query.display_name) || 'selected map location');
   loading = true;
   showLoading('Finding ' + name, 'Loading nearby roads first, then adding the surrounding world…');
