@@ -1668,13 +1668,28 @@ export class CityWorld {
   }
 
   addRoadSign(x,z,value,tangentX=1,tangentZ=0,terrain=null) {
-    const y=groundHeightAt(terrain,this.roadSegments,x,z),pole=new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,2.25,6),new THREE.MeshStandardMaterial({color:0x777c80,metalness:.6,roughness:.5}));pole.position.set(x,y+1.12,z);this.group.add(pole);
-    const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const c=canvas.getContext('2d');if(!c)return;c.fillStyle='#fff';c.strokeStyle='#d22c34';c.lineWidth=9;c.beginPath();c.arc(64,64,55,0,Math.PI*2);c.fill();c.stroke();c.fillStyle='#222';c.font='bold 44px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(String(value),64,65);
-    const plate=new THREE.Mesh(new THREE.PlaneGeometry(.84,.84),new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(canvas),side:THREE.DoubleSide}));
-    plate.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(-tangentZ,0,tangentX).normalize());
-    plate.position.set(x,y+2.12,z);this.group.add(plate);
+    const y=groundHeightAt(terrain,this.roadSegments,x,z);
+    const pole=new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,2.25,6),
+      new THREE.MeshStandardMaterial({color:0x777c80,metalness:.6,roughness:.5}));
+    pole.position.set(x,y+1.12,z);
+    this.group.add(pole);
+    // US-style rectangular speed-limit plate.
+    const canvas=document.createElement('canvas');
+    canvas.width=128;canvas.height=160;
+    const c=canvas.getContext('2d');
+    if(!c)return;
+    c.fillStyle='#fff';c.strokeStyle='#17191b';c.lineWidth=6;
+    c.beginPath();c.roundRect(8,5,112,150,5);c.fill();c.stroke();
+    c.fillStyle='#111';c.textAlign='center';c.textBaseline='middle';
+    c.font='bold 16px Arial';c.fillText('SPEED',64,28);c.fillText('LIMIT',64,47);
+    c.font='bold 52px Arial';c.fillText(String(value),64,102);
+    const plate=new THREE.Mesh(new THREE.PlaneGeometry(.86,1.08),
+      new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(canvas),side:THREE.DoubleSide}));
+    plate.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),
+      new THREE.Vector3(-tangentZ,0,tangentX).normalize());
+    plate.position.set(x,y+2.17,z);
+    this.group.add(plate);
   }
-
   addBuildings(ways) {
     if (!isValidGeoPoint(this.origin)) throw new Error('Building construction stopped because the city origin was missing or invalid.');
     const colliderBody = this.addFixedBody();
