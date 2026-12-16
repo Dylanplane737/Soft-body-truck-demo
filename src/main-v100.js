@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { CityWorld } from './city-world-v100.js';
+import { CityWorld } from './city-world-v100.js?v=0.10.1';
 import { PlayerCar } from './vehicle.js?v=0.10.1';
 import { TrafficSystem } from './traffic.js';
 
