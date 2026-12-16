@@ -1599,7 +1599,7 @@ export class CityWorld {
       const waterwayLine = isWaterway(tags.waterway) && valid.length >= 2;
 
       if (waterwayLine) {
-        let width = coastlineLine ? 5.5 : parseMetricLength(tags.width);
+        let width = parseMetricLength(tags.width);
         if (!width) {
           width = tags.waterway === 'river' ? 8 : tags.waterway === 'canal' ? 5.5
             : tags.waterway === 'stream' ? 1.7 : 0.9;
@@ -1609,8 +1609,7 @@ export class CityWorld {
           const a = points[i], b = points[i + 1];
           const dx = b.x - a.x, dz = b.z - a.z;
           const length = Math.hypot(dx, dz);
-          if (length < 1.2 || (length > 350 && !coastlineLine)) continue;
-  remove coast polygon fan
+          if (length < 1.2 || length > 350) continue;
           const baseY = (groundHeightAt(terrain, this.roadSegments, a.x, a.z) +
             groundHeightAt(terrain, this.roadSegments, b.x, b.z)) / 2 + 0.045;
           const vertex = waterwayPositions.length / 3;
@@ -2035,7 +2034,7 @@ export class CityWorld {
         'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["leisure"~"^(park|garden)$"];' +
         'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["landuse"~"^(forest|grass|meadow|village_green|recreation_ground|reservoir)$"];' +
         'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["landuse"~"^(forest|grass|meadow|village_green|recreation_ground|reservoir)$"];' +
-        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["natural"~"^(wood|tree_row|water|coastline)$"];' +
+        'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["natural"~"^(wood|tree_row|water)$"];' +
         'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["natural"~"^(wood|water)$"];' +
         'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["waterway"~"^(river|canal|stream|ditch|riverbank)$"];' +
         'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["waterway"="riverbank"];' +
