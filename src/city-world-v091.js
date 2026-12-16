@@ -2398,6 +2398,7 @@ export class CityWorld {
         this.parkCount = saved.parkCount + counts.parks;
         this.waterCount = saved.waterCount + counts.water;
         this.churchCount = saved.churchCount + counts.churches;
+        this.schoolCount = saved.schoolCount + counts.schools;
         this.streamFailures.delete(key);
         return chunk;
       } catch (error) {
@@ -2420,6 +2421,8 @@ export class CityWorld {
         this.buildingFootprints = saved.buildingFootprints;
         this.residentialYards = saved.residentialYards;
         this.parkingPolygons = saved.parkingPolygons;
+        this.roadSurfaceMesh = saved.roadSurfaceMesh;
+        this.roadMarkingObjects = saved.roadMarkingObjects;
         if (!this.streamChunks.has(key)) {
           this.roadCount = saved.roadCount;
           this.buildingCount = saved.buildingCount;
@@ -2428,9 +2431,7 @@ export class CityWorld {
           this.parkCount = saved.parkCount;
           this.waterCount = saved.waterCount;
           this.churchCount = saved.churchCount;
-        this.schoolCount = saved.schoolCount;
-        this.roadSurfaceMesh = saved.roadSurfaceMesh;
-        this.roadMarkingObjects = saved.roadMarkingObjects;
+          this.schoolCount = saved.schoolCount;
         }
       }
     })();
