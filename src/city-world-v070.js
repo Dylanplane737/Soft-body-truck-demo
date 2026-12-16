@@ -529,7 +529,7 @@ export class CityWorld {
     this.loadPhase = 'Downloading roads';
     onStatus('Downloading real streets', 'Loading the road network around ' + displayName + '…');
     const roads = await this.fetchWays(
-      '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 2200;',
+      '[out:json][timeout:25];way(around:720,' + lat + ',' + lon + ')["highway"~"^(' + ROAD_TYPES + ')$"];node(around:720,' + lat + ',' + lon + ')["highway"="crossing"];out geom 2200;',
       lat, lon, onStatus, 'roads', 4, true
     );
     if (!roads.length) throw new Error('The map service returned no roads for this area. Try searching for a nearby city centre.');
@@ -604,7 +604,7 @@ export class CityWorld {
     this.origin = { lat, lon };
     this.label = place.display_name || displayName;
     this.roadSegments = [];
-    this.roadCount = roads.length;
+    this.roadCount = roads.filter(feature => feature?.type === 'way').length;
     this.buildingCount = 0;
     this.treeCount = 0;
     this.parkingCount = 0;
@@ -616,6 +616,7 @@ export class CityWorld {
     this.parkingPolygons = [];
 
     this.addRoads(roads);
+    this.addRoadCrossings(roads);
     if (buildings.length) {
       this.loadPhase = 'Building building geometry';
       this.addBuildings(buildings);
@@ -855,12 +856,16 @@ export class CityWorld {
           /^(school|college|university|kindergarten)$/.test(element.tags.amenity || '') &&
           isValidGeoPoint(element)
         ) : [];
+        const roadNodes = dataKind === 'roads' ? json.elements.filter(element =>
+          element && element.type === 'node' && element.tags && isValidGeoPoint(element) &&
+          element.tags.highway === 'crossing'
+        ) : [];
         const neighborhoodNodes = dataKind === 'features' ? json.elements.filter(element =>
           element && element.type === 'node' && element.tags && isValidGeoPoint(element) &&
           (element.tags.natural === 'tree' || element.tags.amenity === 'place_of_worship')
         ) : [];
         const features = ways.slice();
-        features.push(...neighborhoodNodes);
+        features.push(...neighborhoodNodes, ...roadNodes);
         for (const node of schoolNodes) {
           // Some schools are mapped only as a named point rather than a building outline.
           // Give the point a small ground marker so it is still represented in the world.
@@ -1152,6 +1157,59 @@ export class CityWorld {
       this.group.add(new THREE.LineSegments(centerGeometry,
         new THREE.LineBasicMaterial({ color: 0xe5bd43, transparent: true, opacity: 0.96 })));
     }
+  }
+
+
+  addRoadCrossings(features) {
+    const positions = [];
+    const indices = [];
+    for (const feature of features || []) {
+      if (feature?.type !== 'node' || feature.tags?.highway !== 'crossing' || !isValidGeoPoint(feature)) continue;
+      const tags = feature.tags || {};
+      const marking = String(tags['crossing:markings'] || tags.crossing || '').toLowerCase();
+      if (tags['crossing:markings'] === 'no' || !/(zebra|marked|yes)/.test(marking)) continue;
+      const point = localPoint(Number(feature.lat), Number(feature.lon), this.origin);
+      let nearest = null;
+      for (const segment of this.roadSegments) {
+        const dx = segment.b.x - segment.a.x, dz = segment.b.z - segment.a.z;
+        const lengthSquared = dx * dx + dz * dz || 1;
+        const t = THREE.MathUtils.clamp(
+          ((point.x - segment.a.x) * dx + (point.z - segment.a.z) * dz) / lengthSquared, 0, 1);
+        const x = segment.a.x + dx * t, z = segment.a.z + dz * t;
+        const distance = Math.hypot(point.x - x, point.z - z);
+        if (!nearest || distance < nearest.distance) nearest = { x, z, dx, dz, distance, width: segment.width, elevation: segment.elevation || 0 };
+      }
+      if (!nearest || nearest.distance > Math.max(5, nearest.width / 2 + 2.5)) continue;
+      const length = Math.hypot(nearest.dx, nearest.dz) || 1;
+      const ux = nearest.dx / length, uz = nearest.dz / length;
+      const nx = -uz, nz = ux;
+      const halfWidth = Math.max(1.2, nearest.width / 2 - 0.55);
+      const stripeDepth = 0.34;
+      const stripeSpacing = 0.82;
+      for (let stripe = 0; stripe < 7; stripe++) {
+        const offset = (stripe - 3) * stripeSpacing;
+        const cx = nearest.x + ux * offset, cz = nearest.z + uz * offset;
+        const ax = cx - ux * stripeDepth / 2, az = cz - uz * stripeDepth / 2;
+        const bx = cx + ux * stripeDepth / 2, bz = cz + uz * stripeDepth / 2;
+        const vertex = positions.length / 3;
+        const y = nearest.elevation + 0.085;
+        positions.push(
+          ax + nx * halfWidth, y, az + nz * halfWidth,
+          ax - nx * halfWidth, y, az - nz * halfWidth,
+          bx - nx * halfWidth, y, bz - nz * halfWidth,
+          bx + nx * halfWidth, y, bz + nz * halfWidth
+        );
+        indices.push(vertex, vertex + 2, vertex + 1, vertex, vertex + 3, vertex + 2);
+      }
+    }
+    if (!positions.length) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    this.group.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+      color: 0xf1f0e8, roughness: 0.9, side: THREE.DoubleSide
+    })));
   }
 
   addBuildings(ways) {
@@ -1953,7 +2011,8 @@ export class CityWorld {
 
       const quietStatus = () => {};
       const roadQuery = '[out:json][timeout:22];way(around:' + radius + ',' + centerLat +
-        ',' + centerLon + ')["highway"~"^(' + ROAD_TYPES + ')$"];out geom 2200;';
+        ',' + centerLon + ')["highway"~"^(' + ROAD_TYPES + ')$"];node(around:' + radius + ',' + centerLat +
+        ',' + centerLon + ')["highway"="crossing"];out geom 2200;';
       const buildingQuery = '[out:json][timeout:22];(' +
         'way(around:' + radius + ',' + centerLat + ',' + centerLon + ')["building"];' +
         'relation(around:' + radius + ',' + centerLat + ',' + centerLon + ')["building"];' +
@@ -2043,7 +2102,7 @@ export class CityWorld {
       this.buildingFootprints = [];
       this.residentialYards = [];
       this.parkingPolygons = [];
-      this.roadCount = roads.length;
+      this.roadCount = roads.filter(feature => feature?.type === 'way').length;
       this.buildingCount = 0;
       this.treeCount = 0;
       this.parkingCount = 0;
@@ -2052,7 +2111,10 @@ export class CityWorld {
       this.churchCount = 0;
 
       try {
-        if (roads.length) this.addRoads(roads);
+        if (roads.length) {
+          this.addRoads(roads);
+          this.addRoadCrossings(roads);
+        }
         if (buildings.length) this.addBuildings(buildings);
         if (features.length) {
           this.addWorldSurfaces(features, null);
