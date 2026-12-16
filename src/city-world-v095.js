@@ -936,6 +936,8 @@ export class CityWorld {
       while (this.buildingTileCache.size > 48) {
         this.buildingTileCache.delete(this.buildingTileCache.keys().next().value);
       }
+    }, error => {
+      console.warn('Could not cache OpenFreeMap building tile ' + key + ':', error);
     }).finally(() => {
       this.buildingTilePending.delete(key);
     });

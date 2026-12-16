@@ -1,6 +1,4 @@
-A browser-based, real-world driving simulator. Version **0.9.4 Performance Patch** reduces GPU load while keeping the established 0.9.3 OpenStreetMap/Overpass world and progressive streaming design.
-
-A browser-based, real-world driving simulator. Version **0.9.4** adds a coordinate-anchored Kecoughtan campus fallback that does not rely on a complete OpenStreetMap campus outline, and a more pulled-back chase camera. It retains the 0.9.3 Overpass map engine and progressive loading.
+A browser-based, real-world driving simulator. Version **0.9.5** supplements detailed OpenStreetMap/Overpass building footprints with OpenFreeMap vector-tile buildings. Vector tiles are decoded in Web Workers, then passed through Dylan.Earth's existing building renderer for colored facades, roof colors, windows, roofs, and Rapier trimesh collisions. When both sources contain the same mapped building, the more detailed Overpass footprint takes priority.
 
 ## Open the game
 
@@ -31,6 +29,17 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.9.5 scope: vector-tile building coverage
+
+- Supplement the existing Overpass building query with OpenFreeMap z14 building vector tiles.
+- Decode building features in a Web Worker and convert tile coordinates into the same geographic footprint format used by the existing renderer.
+- Merge features by OSM identity, preferring full-detail Overpass footprints whenever both sources provide the same building.
+- Map vector-tile render heights, minimum heights, building types, facade colours, and roof colours into the existing building data.
+- Keep Dylan.Earth's established facade/window/roof generation and combined Rapier trimesh building collisions for both initial areas and streamed chunks.
+- Credit OpenStreetMap, OpenFreeMap, and OpenMapTiles in the game interface.
+
+The vector-tile source is a supplement, not a replacement for Overpass: building detail depends on what each source publishes for the selected area.
 
 ## 0.9.4 scope: performance only
 
