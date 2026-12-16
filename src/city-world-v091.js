@@ -1145,10 +1145,12 @@ export class CityWorld {
 
   updateGroundSupport(x, z) {
     if (!this.supportGround || !this.supportBody || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    const dx = x - this.supportGround.position.x;
+    const dz = z - this.supportGround.position.z;
+    if (Math.hypot(dx, dz) < 8) return;
     this.supportGround.position.x = x;
     this.supportGround.position.z = z;
     const current = this.supportBody.translation();
-    if (Math.hypot(x - this.supportGround.position.x, z - this.supportGround.position.z) < 8) return;
     this.supportBody.setTranslation({ x, y: current.y, z }, true);
   }
 
