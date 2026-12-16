@@ -201,6 +201,7 @@ function animate(time) {
     const state = car.getState();
     if (time - lastStreamingCheck > 850) {
       city.updateStreamingPosition(state.position.x, state.position.z);
+      city.updateGroundSupport(state.position.x, state.position.z);
       lastStreamingCheck = time;
     }
     const forward = new THREE.Vector3(1, 0, 0).applyQuaternion(state.rotation).normalize();
