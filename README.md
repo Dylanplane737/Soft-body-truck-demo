@@ -235,3 +235,11 @@ Public geocoding and Overpass servers are shared community services. They can be
 ## Third-party licenses
 
 Three.js is MIT licensed. Rapier is dual licensed under Apache-2.0 and MIT. The game loads both libraries from public CDNs at runtime; it does not bundle or modify their source.
+
+
+## v0.10.1 — Vector-tile road fallback
+
+- Keeps Overpass as the preferred source for detailed road geometry.
+- If all Overpass road endpoints fail, downloads the OpenMapTiles `transportation` layer from OpenFreeMap and converts line geometry into the game's road format.
+- Building and road vector data share cached tile downloads, avoiding duplicate requests when the same tile is needed by both systems.
+- Vector-tile fallback maps major road classes and local/minor roads to Dylan.Earth's supported road types.
