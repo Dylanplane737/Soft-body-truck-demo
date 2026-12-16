@@ -1554,9 +1554,11 @@ export class CityWorld {
       const isResidential = !isShed && !isGarage && (isResidentialBuilding(tags) || inferredResidential);
       const isSmallOutbuilding = isShed || isGarage;
       const isChurch = isChurchBuilding(tags);
+      const isCampus = String(way.id) === '37854833' ||
         /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
         /^(school|college|university|kindergarten)$/.test(buildingType) ||
         tags.landuse === 'education' || tags.education === 'school' || onSchoolCampus;
+      const isCampusOutline = String(way.id) === '37854833' ||
         /^(school|college|university|kindergarten)$/.test(tags.amenity || '') ||
         tags.landuse === 'education' || tags.education === 'school';
       const isBuildingPart = Boolean(tags['building:part']) || buildingType === 'part';
@@ -1799,7 +1801,58 @@ export class CityWorld {
       doorGeometry.computeVertexNormals();
       this.group.add(new THREE.Mesh(doorGeometry, doorMaterial));
     }
-    // Only mapped building footprints are rendered; no school proxy is generated.
+    if (campusAreas.length && (mappedCampusBuildingCount === 0 ||
+        ways.some(feature => feature?.tags?.['dylan:school_fallback'] === 'yes'))) {
+      // A mapped school campus without mapped building footprints gets a small visual proxy.
+      const campus = campusAreas[0];
+      const xs = campus.map(point => point.x), zs = campus.map(point => point.z);
+      const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+      const target = { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 };
+      let schoolCenter = pointInPolygon(target.x, target.z, campus) ? target : null;
+      if (!schoolCenter) {
+        let best = null, bestDistance = Infinity;
+        for (let x = minX + 4; x < maxX; x += 8) {
+          for (let z = minZ + 4; z < maxZ; z += 8) {
+            if (!pointInPolygon(x, z, campus)) continue;
+            const distance = Math.hypot(x - target.x, z - target.z);
+            if (distance < bestDistance) { bestDistance = distance; best = { x, z }; }
+          }
+        }
+        schoolCenter = best;
+      }
+      if (schoolCenter) {
+        const schoolWidth = Math.min(62, Math.max(22, (maxX - minX) * 0.38));
+        const schoolDepth = Math.min(34, Math.max(16, (maxZ - minZ) * 0.28));
+        const wallHeight = 9.4;
+        const schoolWall = new THREE.MeshStandardMaterial({ color: 0xc8bea9, map: facadeTexture, roughness: 0.92 });
+        const schoolRoof = new THREE.MeshStandardMaterial({ color: 0x565a5d, map: roofTexture, roughness: 0.96 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(schoolWidth, wallHeight, schoolDepth), schoolWall);
+        body.position.set(schoolCenter.x, wallHeight / 2, schoolCenter.z);
+        body.castShadow = true; body.receiveShadow = true;
+        this.group.add(body);
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(schoolWidth + 0.8, 0.34, schoolDepth + 0.8), schoolRoof);
+        roof.position.set(schoolCenter.x, wallHeight + 0.16, schoolCenter.z);
+        roof.castShadow = true; roof.receiveShadow = true;
+        this.group.add(roof);
+        for (let side = -1; side <= 1; side += 2) {
+          for (let column = 0; column < 8; column++) {
+            const window = new THREE.Mesh(new THREE.BoxGeometry(2.65, 1.45, 0.14), windowMaterial);
+            window.position.set(
+              schoolCenter.x - schoolWidth * 0.39 + column * (schoolWidth * 0.78 / 7),
+              5.1, schoolCenter.z + side * (schoolDepth / 2 + 0.08)
+            );
+            this.group.add(window);
+          }
+        }
+        const entrance = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.0, 0.16), windowMaterial);
+        entrance.position.set(schoolCenter.x, 1.8, schoolCenter.z + schoolDepth / 2 + 0.1);
+        this.group.add(entrance);
+        const collider = this.RAPIER.ColliderDesc.cuboid(schoolWidth / 2, wallHeight / 2, schoolDepth / 2)
+          .setTranslation(schoolCenter.x, wallHeight / 2, schoolCenter.z).setFriction(0.85);
+        this.physics.createCollider(collider, colliderBody);
+        built++;
+      }
+    }
     this.buildingCount = built;
   }
 
