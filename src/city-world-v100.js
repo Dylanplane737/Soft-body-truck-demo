@@ -927,7 +927,7 @@ export class CityWorld {
     const task = new Promise((resolve, reject) => {
       let worker;
       try {
-        worker = new Worker(new URL('./world/building-tile.worker.js', import.meta.url), { type: 'module' });
+        worker = new Worker(new URL('./world/building-tile.worker.js?v=0.10.1', import.meta.url), { type: 'module' });
       } catch (error) {
         reject(error);
         return;
