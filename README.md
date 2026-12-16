@@ -34,14 +34,14 @@ Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
 ## 0.9.4 scope: mapped campus geometry and camera polish
 
-- Keep the 0.9.3 OpenStreetMap/Overpass loader, progressive map cells, road geometry, real building footprints, water, parks, parking, terrain, and vehicle physics.
-- Remove the inaccurate hand-built Kecoughtan proxy blocks. The school location returned by a geocoder is a point of interest, not a surveyed building footprint, and must never be used as the center for invented campus geometry.
-- Render Kecoughtan from its actual OpenStreetMap building footprints and school-area outline when they are available. This preserves their mapped outlines and placement instead of placing rectangular buildings over parking areas.
+- Keep the 0.9.3 OpenStreetMap/Overpass loader, progressive map cells, road geometry, mapped building footprints, water, parks, parking, terrain, and vehicle physics.
+- Remove the inaccurate hand-built Kecoughtan proxy blocks and the synthetic rectangular campus boundary. A school POI coordinate is not a surveyed building footprint or campus boundary and must not be used to invent map geometry.
+- Render Kecoughtan using its actual OpenStreetMap campus outline and building footprints when available. Preserve the real mapped outlines and positions; do not put a model over nearby parking.
 - Center the default start on the published 522 Woodland Road address coordinates rather than the broader school POI label.
 - Retain the pulled-back chase camera that moves farther back and higher with vehicle speed.
-- Load the corrected versioned city module so browser caches do not reuse the previous placeholder-campus code.
+- Use versioned module filenames so browsers do not reuse an earlier placeholder-campus script.
 
-No replacement school buildings are fabricated when building footprints are missing. Campus building accuracy is limited to the available OpenStreetMap geometry; the official campus site plan is not converted into invented coordinates.
+No school buildings or campus boundaries are fabricated when OpenStreetMap footprints are missing. Accuracy depends on the mapped geometry available for the school site.
 
 ## 0.9.3 scope: Kecoughtan campus recognition
 
