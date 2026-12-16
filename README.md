@@ -32,6 +32,17 @@ Then open [http://localhost:8000](http://localhost:8000).
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
+## 1.0.1 scope: complete sparse vector-tile coverage
+
+- Keep OpenFreeMap vector tiles as the primary map source, but check decoded road, building, and neighborhood geometry before declaring the initial area complete.
+- When a category is unusually sparse, use the previous OpenStreetMap geometry queries to supplement that category. Prefer the more complete source rather than replacing a healthy tile result with a smaller fallback.
+- Continue loading Microsoft building-footprint tiles as supplemental building coverage.
+- Skip OpenMapTiles building records marked `hide_3d`, which are outline-only features not intended for 3D extrusion.
+- Decode mapped tree points, tree rows, and woodland polygons from the natural vector layer.
+- Preserve the Kecoughtan High School fallback when its campus outline is missing from returned map data.
+
+The supplemental OpenStreetMap queries run only when vector-tile coverage falls below the minimum usable counts. If a public query is unavailable, the available vector-tile data is retained.
+
 ## 1.0 scope: real-world vector-tile map foundation
 
 - Replace the primary Overpass geometry queries with OpenFreeMap's public planet vector tiles. The browser decodes vector layers and turns mapped road centerlines, building polygons, water, parks, parking, and land-use areas into the existing Three.js and Rapier world.
