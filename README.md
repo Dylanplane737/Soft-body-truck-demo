@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **1.0.2** uses a hybrid map loader: complete OpenStreetMap geometry for the starting area and vector tiles for the broader streamed world inspired by publicly described real-world driving-map architectures. It builds the 3D city from OpenFreeMap vector tiles, samples Mapterhorn terrain, supplements sparse building coverage with Microsoft Planetary Computer footprints, and uses the same tile pipeline for nearby streamed areas.
+A browser-based, real-world driving simulator. Version **1.0.3** restores the proven Overpass-based city engine from the 0.9.3 line for the initial area and nearby streaming. The 1.0 vector-tile-only starting-area experiment is no longer the active renderer. OpenFreeMap/terrain experiments remain archived in versioned source files while the classic roads-and-buildings path is the live default. Version **1.0.2** uses a hybrid map loader: complete OpenStreetMap geometry for the starting area and vector tiles for the broader streamed world inspired by publicly described real-world driving-map architectures. It builds the 3D city from OpenFreeMap vector tiles, samples Mapterhorn terrain, supplements sparse building coverage with Microsoft Planetary Computer footprints, and uses the same tile pipeline for nearby streamed areas.
 
 ## Open the game
 
@@ -31,6 +31,15 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 1.0.3 scope: restore the classic map engine
+
+- Restore the 0.9.3 Overpass-based road, building, school, surface-feature, and streaming pipeline as the active world renderer.
+- Keep the 1.0 vector-tile pipeline archived in its own versioned modules; it is not used by the live entry point.
+- Add a deterministic Kecoughtan High School model at its known coordinates when the classic map data does not provide a rendered campus.
+- Keep the existing vehicle, road markings, collision geometry, terrain, parking, water, parks, and house styling from the classic engine.
+
+This rollback prioritizes a complete, drivable Hampton map over an incomplete attempt to reproduce HyperHoods. It does not copy HyperHoods' private code or claim to reproduce its internal implementation.
 
 ## 1.0.2 scope: reliable complete starting area
 
