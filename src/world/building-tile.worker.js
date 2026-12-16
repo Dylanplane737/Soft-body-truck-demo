@@ -21,15 +21,17 @@ function makeTags(props, osmId) {
   const tags = { ...props };
   const rawType = String(props.building || props.type || props.kind || props.class || 'yes').toLowerCase();
   tags.building = rawType === 'building' || rawType === 'building:part' || rawType === 'part' ? 'yes' : rawType;
+  if (/^(residential|commercial|industrial|retail|office|warehouse)$/.test(rawType) &&
+      !tags['building:use'] && !tags.use) tags['building:use'] = rawType;
 
-  const renderHeight = Number(props.render_height ?? props.height);
-  const renderMinHeight = Number(props.render_min_height ?? props.min_height);
+  const renderHeight = Number(props.render_height ?? props.height ?? 8);
+  const renderMinHeight = Number(props.render_min_height ?? props.min_height ?? 0);
   const base = Number.isFinite(renderMinHeight) && renderMinHeight > 0 ? renderMinHeight : 0;
-  if (Number.isFinite(renderHeight) && renderHeight > base) {
-    tags.height = String(renderHeight - base);
-    if (!props.levels && !props['building:levels']) {
-      tags['building:levels'] = String(Math.max(1, Math.round((renderHeight - base) / 3.1)));
-    }
+  const height = Number.isFinite(renderHeight) && renderHeight > base ? renderHeight - base : 8;
+  tags.height = String(height);
+  if (!props.levels && !props['building:levels']) {
+    // Approximate the wall-floor count after reserving room for the generated roof.
+    tags['building:levels'] = String(Math.max(1, Math.min(3, Math.floor(Math.max(0.1, height - 1.3) / 2.85))));
   }
   if (base > 0) tags.min_height = String(base);
 

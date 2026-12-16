@@ -1034,7 +1034,24 @@ export class CityWorld {
     // Prefer full-detail Overpass geometry whenever the same OSM feature exists in both sources.
     for (const feature of overpassFeatures || []) {
       const key = keyFor(feature);
-      if (key) merged.set(key, feature);
+      if (!key) continue;
+      const vectorFeature = merged.get(key);
+      if (!vectorFeature) {
+        merged.set(key, feature);
+        continue;
+      }
+      // Keep the higher-detail Overpass geometry, but retain useful vector-tile
+      // render metadata when the OSM way does not carry its own equivalent tags.
+      const tags = { ...(vectorFeature.tags || {}), ...(feature.tags || {}) };
+      merged.set(key, {
+        ...vectorFeature,
+        ...feature,
+        id: feature.id ?? vectorFeature.id,
+        type: feature.type || vectorFeature.type,
+        geometry: Array.isArray(feature.geometry) && feature.geometry.length
+          ? feature.geometry : vectorFeature.geometry,
+        tags
+      });
     }
     return Array.from(merged.values()).slice(0, 1400);
   }
