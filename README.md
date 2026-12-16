@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.9.3** corrects Kecoughtan campus recognition so its school fallback can render when the map outline has incomplete or unexpected tags; it retains the 0.9.2 road and worship-site fixes.
+A browser-based, real-world driving simulator. Version **1.0** replaces the old Overpass-first city loader with a vector-tile map pipeline inspired by publicly described real-world driving-map architectures. It builds the 3D city from OpenFreeMap vector tiles, samples Mapterhorn terrain, supplements sparse building coverage with Microsoft Planetary Computer footprints, and uses the same tile pipeline for nearby streamed areas.
 
 ## Open the game
 
@@ -32,6 +32,19 @@ Then open [http://localhost:8000](http://localhost:8000).
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
+## 1.0 scope: real-world vector-tile map foundation
+
+- Replace the primary Overpass geometry queries with OpenFreeMap's public planet vector tiles. The browser decodes vector layers and turns mapped road centerlines, building polygons, water, parks, parking, and land-use areas into the existing Three.js and Rapier world.
+- Stitch road fragments that share a mapped feature ID across tile boundaries. Cache recently used decoded tiles in memory and request nearby tiles as the vehicle moves.
+- Sample 9 × 9 terrain heights from Mapterhorn's Terrarium-encoded WebP tiles. Use AWS Terrain Tiles as a source fallback when a Mapterhorn tile cannot be reached; keep the flat ground fallback if neither source is available.
+- Supplement sparse mapped building coverage with Microsoft Planetary Computer's public global-footprints vector tiles. Skip obvious duplicates near OpenFreeMap building footprints.
+- Use the same OpenFreeMap and Microsoft tile pipeline for streamed map areas, instead of reverting to Overpass for new areas.
+- Keep the existing vehicle, collision system, driving controls, geocoder, and city-search/map interface.
+
+### 1.0 data notes
+
+OpenFreeMap supplies vector tiles derived from OpenStreetMap. Its tiles are clipped and generalized for map zoom levels, so some very large or complex features can still be split at tile boundaries or simplified. Microsoft building footprints are supplemental and may be incomplete or less current than OpenStreetMap. Mapterhorn supplies Terrarium elevation tiles; the game samples a 9 × 9 grid for each initial area, which is broad terrain rather than curb-level elevation. The map is assembled locally in the browser; it is not a photogrammetry or satellite-imagery renderer.
+
 ## 0.9.3 scope: Kecoughtan campus recognition
 
 - Do not treat the Kecoughtan outline as a valid school campus based only on its OSM ID and closed geometry. Require education tags before suppressing the known fallback polygon.
@@ -57,7 +70,7 @@ The school fallback is a generic proxy rather than a surveyed recreation. Progre
 - Add a large moving ground-support surface under the car while it travels beyond the original terrain tile.
 - Preserve the 0.9.0 Kecoughtan High School start, school fallback model, mitered road joins, shared road textures, buildings, parking, parks, and water.
 
-Progressive cells still depend on public OpenStreetMap/Overpass availability. The initial mapped area loads first; neighbouring cells are fetched in the background as the vehicle moves. The support surface is a flat safety floor outside the sampled terrain tile, not detailed terrain.
+Progressive cells use the same public vector-tile sources as the initial area; neighbouring tiles are fetched in the background as the vehicle moves. The support surface is a flat safety floor outside the sampled terrain tile, not detailed terrain.
 
 ## 0.9.0 scope: school campus and cleaner road joins
 
@@ -190,14 +203,15 @@ This is a loading/reliability update, not a feature expansion. AI traffic, pedes
 
 - [Three.js](https://threejs.org/) for 3D rendering.
 - [Rapier](https://rapier.rs/) JavaScript/WebAssembly physics and its raycast-wheel vehicle controller.
-- [OpenStreetMap](https://www.openstreetmap.org/) data for real streets and building footprints.
+- [OpenFreeMap](https://openfreemap.org/) vector tiles derived from [OpenStreetMap](https://www.openstreetmap.org/) for roads, buildings, water, parks, and land use.
+- [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/) global building-footprint vector tiles as a supplement.
+- [Mapterhorn](https://mapterhorn.com/) Terrarium terrain tiles, with AWS Terrain Tiles as the fallback.
 - [Photon](https://photon.komoot.io/) for place search, with [Nominatim](https://nominatim.org/) as a fallback.
-- [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) for nearby map geometry, including building relations.
-- [Open Topo Data](https://www.opentopodata.org/) for SRTM90m elevation samples used by the terrain mesh.
+- Photon and Nominatim for place search. The primary 1.0 world loader no longer depends on Overpass geometry queries or Open Topo Data.
 
 ## Map data and service limitations
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License (ODbL).
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License (ODbL), served through [OpenFreeMap](https://openfreemap.org/). Microsoft building footprints are supplied by [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/). Elevation data is supplied by [Mapterhorn](https://mapterhorn.com/) and its documented source datasets.
 
 Public geocoding and Overpass servers are shared community services. They can be busy or rate-limited. Search only when the user submits the form; do not add Nominatim autocomplete or automated repeated requests. For a public launch with many players, Dylan.Earth will need its own appropriately configured geocoding/map-data service or a provider with a suitable usage agreement.
 
