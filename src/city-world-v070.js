@@ -2022,6 +2022,12 @@ export class CityWorld {
         throw new Error('No mapped roads, buildings, or neighborhood features were returned for this area.');
       }
 
+      await new Promise(resolve => requestAnimationFrame(() => resolve()));
+      if (generation !== this.streamGeneration || !this.streamActive) {
+        for (const id of ids) this.streamSeenIds.delete(id);
+        return null;
+      }
+
       const saved = {
         group: this.group, staticBodies: this.staticBodies,
         roadSegments: this.roadSegments, buildingFootprints: this.buildingFootprints,
