@@ -1799,9 +1799,7 @@ export class CityWorld {
       doorGeometry.computeVertexNormals();
       this.group.add(new THREE.Mesh(doorGeometry, doorMaterial));
     }
-    // Use real OpenStreetMap building footprints for Kecoughtan. Do not invent
-    // rectangular proxies from the school POI: its label coordinate is not a
-    // building footprint and can fall in the parking area.
+    // Only mapped building footprints are rendered; no school proxy is generated.
     this.buildingCount = built;
   }
 
@@ -2095,6 +2093,8 @@ export class CityWorld {
     [trunkMesh, broadMesh, pineMesh].filter(Boolean).forEach(mesh => {
       mesh.castShadow = false;
       mesh.receiveShadow = false;
+      // Preserve this through the final world-wide receiveShadow pass.
+      mesh.userData.noWorldShadow = true;
     });
     if (trunkMesh) this.group.add(trunkMesh);
     if (broadMesh) this.group.add(broadMesh);
