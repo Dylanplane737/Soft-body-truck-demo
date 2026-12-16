@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.9.1** keeps the 0.9.0 school and road geometry work, prevents transparent water surfaces from hiding road surfaces, and restores nearby-cell progressive loading while driving.
+A browser-based, real-world driving simulator. Version **0.9.2** repairs school and worship-site footprints, restores long road segments, smooths sharp road bends, and makes progressive road loading more reliable.
 
 ## Open the game
 
@@ -31,6 +31,16 @@ Then open [http://localhost:8000](http://localhost:8000).
 - **MAP:** choose a destination, then select **Go here** to load that area into the same world
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
+
+## 0.9.2 scope: schools, churches, and reliable roads
+
+- Convert school and place-of-worship map points into small building footprints when an outline is missing, so churches render as buildings rather than tiny markers.
+- Add a Kecoughtan High School campus fallback when its known map outline is missing or clipped; building parts and small outbuildings no longer suppress the fallback model.
+- Keep valid long OpenStreetMap road segments instead of silently discarding segments over 350 metres, and remove near-duplicate centerline points before building road surfaces.
+- Add subtle asphalt join pads at sharper bends to close small grass gaps between adjacent road sections.
+- Give streamed road requests four provider attempts and require road data before marking a streamed cell as loaded. Keep Kecoughtan's known campus outline in nearby streamed building queries.
+
+The school fallback is a generic proxy rather than a surveyed recreation. Progressive loading still depends on public OpenStreetMap/Overpass availability.
 
 ## 0.9.1 scope: roads at water and progressive world loading
 
