@@ -32,16 +32,16 @@ Then open [http://localhost:8000](http://localhost:8000).
 
 Search for a city or place in the top bar. Hampton, Virginia loads by default.
 
-## 0.9.4 scope: Kecoughtan campus reliability and camera view
+## 0.9.4 scope: mapped campus geometry and camera polish
 
-- Keep the 0.9.3 OpenStreetMap/Overpass loader, progressive map cells, road geometry, regular building generation, water, parks, parking, terrain, and vehicle physics.
-- Anchor the Kecoughtan fallback campus to its known geographic coordinates whenever the loaded area is within 2.2 km. It no longer requires a complete or tagged OpenStreetMap campus outline to place the buildings.
-- Render separate main classroom, west classroom, science, gymnasium, and front-office blocks with windows, roof trim, entry glass, a labeled school sign, and individual collision shapes.
-- Add the fallback when fewer than two mapped primary campus buildings are available, rather than suppressing it after finding a single footprint.
-- Pull the chase camera farther back and higher from the initial spawn, with additional movement as speed increases.
-- Use a new versioned module URL for the patch so browsers do not keep using the earlier 0.9.4 school renderer from cache.
+- Keep the 0.9.3 OpenStreetMap/Overpass loader, progressive map cells, road geometry, real building footprints, water, parks, parking, terrain, and vehicle physics.
+- Remove the inaccurate hand-built Kecoughtan proxy blocks. The school location returned by a geocoder is a point of interest, not a surveyed building footprint, and must never be used as the center for invented campus geometry.
+- Render Kecoughtan from its actual OpenStreetMap building footprints and school-area outline when they are available. This preserves their mapped outlines and placement instead of placing rectangular buildings over parking areas.
+- Center the default start on the published 522 Woodland Road address coordinates rather than the broader school POI label.
+- Retain the pulled-back chase camera that moves farther back and higher with vehicle speed.
+- Load the corrected versioned city module so browser caches do not reuse the previous placeholder-campus code.
 
-The fallback campus is a visible proxy, not a surveyed recreation of the real building layout. All map loading and road/terrain generation continue to use the existing 0.9.3 data pipeline.
+No replacement school buildings are fabricated when building footprints are missing. Campus building accuracy is limited to the available OpenStreetMap geometry; the official campus site plan is not converted into invented coordinates.
 
 ## 0.9.3 scope: Kecoughtan campus recognition
 
