@@ -1,6 +1,6 @@
 # Dylan.Earth
 
-A browser-based, real-world driving simulator. Version **0.7.0** adds progressive, continuous-world streaming around the player, mapped bridge heights, and wider coastline water surfaces for the Hampton-focused build.
+A browser-based, real-world driving simulator. Version **0.7.0** adds progressive, continuous-world streaming around the player, mapped bridge tagging, mapped pedestrian crossings, and coastline water surfaces for the Hampton-focused build.
 
 ## Open the game
 
@@ -39,11 +39,12 @@ Search for a city or place in the top bar. Hampton, Virginia loads by default.
 - Keep the current cell and its eight neighbours as the active streaming area; remove distant streamed cells and their physics bodies to control memory use.
 - Start background area loading after the first playable Hampton area is ready. Nearby areas do not replace the existing scene or reset the vehicle.
 - Make the map's **Go here** action prepare a destination inside the existing world and move the car to a nearby mapped road instead of replacing the world.
-- Respect mapped bridge heights and layers for road meshes, lane markings, and collision surfaces. Render mapped OSM coastlines with water extending toward the sea side of the shoreline.
-- Expand the ground support surface so the car can continue driving while new terrain and map cells are streamed in.
+- Use mapped bridge tags to distinguish bridge road segments and keep their road mesh, lane markings, and collisions together. Bridge deck height is approximate; OSM bridge tags do not generally supply surveyed deck elevation. Render mapped OSM coastlines with water extending toward the sea side of the shoreline.
+- Draw zebra crossings only where OSM contains an explicitly marked pedestrian crossing node snapped close to an actual road segment. Do not invent streetlights, signals, or roadside objects.
+- Keep a large support ground centered under the player so the car does not drive off the original terrain tile while new map cells stream in.
 - Lower the renderer's maximum pixel ratio slightly to reduce fill cost on high-density displays.
 
-Progressive loading still depends on OpenStreetMap coverage and public map-server availability. The 0.7.0 chunk streamer uses one background worker and may briefly have fewer neighbouring areas ready if the player drives faster than map data can download. Coastline and bridge detail is only as accurate as the mapped geometry and tags.
+Progressive loading still depends on OpenStreetMap coverage and public map-server availability. The 0.7.0 chunk streamer uses one background worker and may briefly have fewer neighbouring areas ready if the player drives faster than map data can download. Coastline and bridge detail is only as accurate as the mapped geometry and tags. Elevation sampling is still limited to the initial area; streamed areas currently use the level support ground rather than independently sampled terrain.
 
 ## 0.6.3 scope: schools, road lanes, and water
 
