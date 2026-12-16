@@ -1938,10 +1938,16 @@ export class CityWorld {
 
   pruneStreamingChunks() {
     const center = this.streamCurrentCell;
+    const activeReferences = new Set();
+    for (const chunk of this.streamChunks.values()) {
+      const inRange = Math.max(Math.abs(chunk.x - center.x), Math.abs(chunk.z - center.z)) <= 1;
+      if (inRange) for (const id of chunk.sharedIds || []) activeReferences.add(id);
+    }
     for (const [key, chunk] of this.streamChunks) {
       const farX = Math.abs(chunk.x - center.x);
       const farZ = Math.abs(chunk.z - center.z);
-      if (Math.max(farX, farZ) > 1) this.disposeStreamChunk(chunk, true);
+      const stillNeeded = (chunk.ids || []).some(id => activeReferences.has(id));
+      if (Math.max(farX, farZ) > 1 && !stillNeeded) this.disposeStreamChunk(chunk, true);
     }
     this.streamQueue = this.streamQueue.filter(item =>
       Math.max(Math.abs(item.x - center.x), Math.abs(item.z - center.z)) <= 1);
@@ -2070,13 +2076,17 @@ export class CityWorld {
       if (generation !== this.streamGeneration || !this.streamActive) return null;
 
       const ids = [];
+      const sharedIds = [];
       const unique = (records, kind) => {
         const result = [];
         for (const feature of records || []) {
           const identity = feature && feature.id !== undefined ? String(feature.id)
             : JSON.stringify(feature && feature.geometry ? feature.geometry[0] : null);
           const id = kind + ':' + String(feature?.type || 'way') + ':' + identity;
-          if (this.streamSeenIds.has(id)) continue;
+          if (this.streamSeenIds.has(id)) {
+            sharedIds.push(id);
+            continue;
+          }
           this.streamSeenIds.add(id);
           ids.push(id);
           result.push(feature);
@@ -2088,7 +2098,7 @@ export class CityWorld {
       const features = unique(featuresRaw, 'features');
       if (!roads.length && !buildings.length && !features.length) {
         if (roadsRaw.length || buildingsRaw.length || featuresRaw.length) {
-          const emptyChunk = { key, x: cellX, z: cellZ, group: null, bodies: [], ids, roadSegments: [],
+          const emptyChunk = { key, x: cellX, z: cellZ, group: null, bodies: [], ids, sharedIds, roadSegments: [],
             counts: { roads: 0, buildings: 0, trees: 0, parkingLots: 0, parks: 0, water: 0, churches: 0 } };
           this.streamChunks.set(key, emptyChunk);
           return emptyChunk;
@@ -2147,7 +2157,7 @@ export class CityWorld {
           churches: this.churchCount
         };
         const chunk = {
-          key, x: cellX, z: cellZ, group, bodies, ids,
+          key, x: cellX, z: cellZ, group, bodies, ids, sharedIds,
           roadSegments: this.roadSegments.slice(), counts
         };
         this.streamChunks.set(key, chunk);
