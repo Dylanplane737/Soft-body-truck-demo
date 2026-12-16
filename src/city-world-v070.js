@@ -1054,11 +1054,10 @@ export class CityWorld {
       const layout = roadLaneLayout(tags);
       const layerValue = parseFloat(tags.layer || '0');
       const layer = Number.isFinite(layerValue) ? layerValue : 0;
-      const mappedBridgeHeight = parseMetricLength(tags.height);
+      const isMappedBridge = Boolean(tags.bridge && tags.bridge !== 'no');
       const roadElevation = THREE.MathUtils.clamp(
-        mappedBridgeHeight || (tags.bridge && tags.bridge !== 'no'
-          ? Math.max(3.8, Math.max(1, layer) * 3.4)
-          : Math.max(0, layer) * 3.4), 0, 24);
+        isMappedBridge ? Math.max(3.8, Math.max(1, layer) * 3.4) : Math.max(0, layer) * 3.4,
+        0, 24);
       const width = layout.width;
       const highway = layout.highway;
       const surface = String(way.tags?.surface || '').toLowerCase();
